@@ -1,12 +1,18 @@
 // Prints the usage metrics the Usage key can show: every provider's windows, banked reset tickets,
 // hub accounts (CLIProxyAPI) and why a provider with no windows has none. Hub accounts print their
 // email here, as the settings picker does; a key never shows it.
-// Usage: node --experimental-strip-types scripts/usage.ts
-// Uses (and if needed mints) the plugin's read-only "rpc" token, like the plugin itself.
-import { locate } from "../src/t3/auth.ts";
+// Usage: node --experimental-strip-types scripts/usage.ts [--sign-in]
+// Uses the plugin's read-only "rpc" token; mints one only with --sign-in.
+import { defaultTokens, locate } from "../src/t3/auth.ts";
 import { RpcAccess } from "../src/t3/rpc.ts";
 import { UsageMonitor } from "../src/t3/usage-monitor.ts";
 import { defaultMetric, hubDescription, metricsOf, pace, type UsageProvider } from "../src/usage.ts";
+
+// Without a valid stored token the run would sign the plugin in to T3 Code on this machine.
+if (!process.argv.includes("--sign-in") && !(await defaultTokens.has("rpc"))) {
+	console.error("This machine has no Deck for T3 Code sign-in; running would create one in T3 Code. Pass --sign-in to allow it.");
+	process.exit(2);
+}
 
 const u = new UsageMonitor(new RpcAccess(() => locate()));
 u.on("log", (l) => console.error("log:", l));

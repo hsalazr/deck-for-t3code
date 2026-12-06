@@ -606,6 +606,24 @@ test("bundled profiles: one per device type, Back top-left, destructive actions 
 	assert.deepEqual([messages("Deck for T3 Code XL"), messages("Deck for T3 Code"), messages("Deck for T3 Code Neo"), messages("Deck for T3 Code Mini")], [21, 7, 2, 0]);
 });
 
+test("the bundled profile files hold the layouts build-profile.mjs describes", async () => {
+	const { execFileSync } = await import("node:child_process");
+	const { fileURLToPath } = await import("node:url");
+	const { PROFILES, profileFiles } = await import(new URL("../scripts/build-profile.mjs", import.meta.url).href);
+	// ActionID is random per build and Plugin.Version is the version at build time; neither changes the layout.
+	const strip = (json: unknown): unknown => JSON.parse(JSON.stringify(json, (k, v) => (k === "ActionID" || (k === "Version" && typeof v === "string" && v.includes(".") && v !== "3.0") ? undefined : v)));
+	for (const p of PROFILES as { file: string }[]) {
+		const zip = fileURLToPath(new URL(`../io.github.hsalazr.deck-for-t3code.sdPlugin/profiles/${p.file}.streamDeckProfile`, import.meta.url));
+		const expected = profileFiles(p) as Record<string, unknown>;
+		const listed = execFileSync("unzip", ["-Z1", zip], { encoding: "utf8" }).split("\n").filter((f) => f.endsWith(".json"));
+		assert.deepEqual(listed.sort(), Object.keys(expected).sort(), `${p.file}: run \`npm run profile\` and commit the profiles`);
+		for (const [name, json] of Object.entries(expected)) {
+			const actual = JSON.parse(execFileSync("unzip", ["-p", zip, name], { encoding: "utf8" }));
+			assert.deepEqual(strip(actual), strip(json), `${p.file} ${name}: run \`npm run profile\` and commit the profiles`);
+		}
+	}
+});
+
 test("context watching covers the focused thread of the Thread Actions page, on screen or not", async () => {
 	const tile = add("thread", fakeAction("tile", 1));
 	monitor.setCards([card("t1"), card("t2")]);

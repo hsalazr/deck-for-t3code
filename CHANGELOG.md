@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.2.4] - 2026-12-08
+
+Security and stability update of the libraries bundled into the plugin. No change to what the keys do.
+
+### Security
+
+- zod 3.25.76 → 4.6.7, which comes with the Stream Deck SDK update below. The old version could use up memory validating an oversized collection.
+- ws 8.22.1 → 8.23.1. The old version could use up memory on unbounded automatic pong replies ([GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)). The plugin uses ws only for the Stream Deck SDK's local connection to the Stream Deck app; its connection to T3 Code uses Node's built-in WebSocket.
+
+### Changed
+
+- Stream Deck SDK (`@elgato/streamdeck`) 3.0.4 → 3.0.7. Among its fixes, a failed write to the plugin's log no longer crashes the plugin. It also brings @elgato/utils 0.7.1 and a new bundled package, @streamdeck/core 0.1.1; `THIRD_PARTY_NOTICES.md` lists them with their licences.
+- The pull request check in CI runs on Linux. GitHub's hosted macOS runners were too scarce to start it. Nightlies and releases still run the whole suite on macOS.
+
 ## [1.2.3] - 2026-11-17
 
 Fixes threads that only wait on background work blinking as "needs you" with T3 Code 0.1.10. Also new since 1.2.2: the **Dictate** key, a microphone on your deck that starts T3 Code's voice input (opt-in); the **Scheduled** key; pull request and goal marks on Thread keys; and reset tickets and hub accounts on the Usage key.

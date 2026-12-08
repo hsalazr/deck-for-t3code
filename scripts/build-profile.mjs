@@ -123,21 +123,24 @@ const action = ({ name, uuid, settings }) => ({
 	UUID: uuid,
 });
 
-function buildProfile(p) {
-	const work = fs.mkdtempSync(path.join(os.tmpdir(), "t3deck-profile-"));
-	const profileDir = path.join(work, `${p.profileId}.sdProfile`);
-	fs.mkdirSync(path.join(profileDir, "Images"), { recursive: true });
+/** The JSON files of one profile, keyed by their path inside the `.streamDeckProfile` zip. */
+export function profileFiles(p) {
+	const base = `${p.profileId}.sdProfile`;
+	const files = {};
 	layoutOf(p).forEach((layout, i) => {
-		const pageDir = path.join(profileDir, "Profiles", p.pageIds[i]);
-		fs.mkdirSync(path.join(pageDir, "Images"), { recursive: true });
 		const actions = Object.fromEntries(Object.entries(layout).map(([pos, a]) => [pos, action(a)]));
-		fs.writeFileSync(path.join(pageDir, "manifest.json"), JSON.stringify({ Controllers: [{ Actions: actions, Type: "Keypad" }], Icon: "", Name: "" }));
+		files[`${base}/Profiles/${p.pageIds[i]}/manifest.json`] = { Controllers: [{ Actions: actions, Type: "Keypad" }], Icon: "", Name: "" };
 	});
 	const ids = p.pageIds.map((id) => id.toLowerCase());
-	fs.writeFileSync(
-		path.join(profileDir, "manifest.json"),
-		JSON.stringify({ Device: { Model: p.model, UUID: "" }, Name: p.name, Pages: { Current: ids[0], Default: ids[0], Pages: ids }, Version: "3.0" }),
-	);
+	files[`${base}/manifest.json`] = { Device: { Model: p.model, UUID: "" }, Name: p.name, Pages: { Current: ids[0], Default: ids[0], Pages: ids }, Version: "3.0" };
+	return files;
+}
+
+function buildProfile(p) {
+	const work = fs.mkdtempSync(path.join(os.tmpdir(), "t3deck-profile-"));
+	fs.mkdirSync(path.join(work, `${p.profileId}.sdProfile`, "Images"), { recursive: true });
+	for (const pageId of p.pageIds) fs.mkdirSync(path.join(work, `${p.profileId}.sdProfile`, "Profiles", pageId, "Images"), { recursive: true });
+	for (const [file, json] of Object.entries(profileFiles(p))) fs.writeFileSync(path.join(work, file), JSON.stringify(json));
 	const outDir = path.join(root, "io.github.hsalazr.deck-for-t3code.sdPlugin", "profiles");
 	fs.mkdirSync(outDir, { recursive: true });
 	const out = path.join(outDir, `${p.file}.streamDeckProfile`);

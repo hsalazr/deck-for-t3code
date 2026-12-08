@@ -30,7 +30,8 @@ Useful scripts:
 - `node --experimental-strip-types scripts/preview.ts out.html` writes a contact sheet of every key state, no Stream Deck needed.
 - `node --experimental-strip-types scripts/snapshot.ts` prints what the deck would show right now.
 - `node --experimental-strip-types scripts/usage.ts` prints the usage limits T3 Code reports.
-- `npm run profile` rebuilds the bundled T3 Threads and Thread Actions profiles (one per deck type) from `scripts/build-profile.mjs`. Re-run it after changing a page layout.
+- Both use the plugin's sign-in and refuse to create one unless you pass `--sign-in`.
+- `npm run profile` rebuilds the bundled T3 Threads and Thread Actions profiles (one per deck type) from `scripts/build-profile.mjs`.
 - `node --experimental-strip-types marketing/render-assets.ts` regenerates the site and Marketplace images from the plugin's own renderers and the profile layouts. Re-run it after UI changes and commit the new PNGs.
 
 ## Making a change
@@ -47,23 +48,18 @@ Useful scripts:
 5. For anything visible on a key, include a screenshot or a photo in the pull request.
 6. Update the README, the site (`docs/index.html`), `marketing/listing.md` and `CHANGELOG.md` if behaviour changes, and `SECURITY.md` if tokens, scopes or checks change. Docs must match the code: check each claim against it.
 
-## Keep examples invented
-
-Tests, docs, screenshots and issues must not contain real project names, thread titles, tokens, paths or hostnames. Use made-up examples such as projects `acme-api`, `acme-web`, `acme-infra` and threads like "Add retry to checkout flow".
-
 ## Ground rules for the plugin
 
-- **Local only.** The plugin talks to T3 Code on the same machine and nothing else. No analytics, no telemetry, no third-party services.
-- **Least privilege.** Read-only tokens by default. Anything that changes T3 Code state goes through the opt-in actions token (only minted while "Enable thread actions" is on), and Compact, Settle, Stop and quick messages need a 0.8 s hold to confirm.
-- **Keystrokes only through the Dictate key.** The opt-in Dictate key is the one place the plugin posts keyboard events: only T3 Code's `composer.dictation` shortcut, only to T3 Code as the frontmost app, only from the fixed script in `src/dictate.ts` with every value passed as an argument. Don't widen it (other keys, text, other apps) or splice anything into that script.
-- **Credentials stay on loopback.** Tokens are only sent to a `127.0.0.1`, `localhost` or `::1` origin, the `t3` CLI is vetted before it runs, and log lines are redacted. Keep it that way.
+`test/ground-rules.test.ts` holds the rules a test can check, and its failures say what to do instead: the plugin talks only to T3 Code on this machine, only the Dictate key's fixed script posts keystrokes, the Property Inspector has no sponsor links, and the repo holds no real home folders, addresses or tokens. These need your judgment:
+
+- **Least privilege.** Read-only tokens by default. Anything that changes T3 Code state goes through the opt-in actions token, and destructive actions need a hold to confirm.
+- **Invented examples.** No real project names or thread titles in tests, docs, screenshots or issues. Use projects like `acme-api`, `acme-web`, `acme-infra` and threads like "Add retry to checkout flow".
 - **No T3 artwork.** Don't add T3's logo, screenshots or other branding. Draw your own.
-- **No donation links in the plugin's Property Inspector** (Elgato's Marketplace rules). Sponsor links belong in the README and the site.
 
 ## Releasing (maintainer)
 
-1. Update `CHANGELOG.md` and the version in the manifest (`Version`, four parts, e.g. `1.0.0.0`: Stream Deck's manifest schema requires the fourth (build) part, and the Stream Deck app shows all four), `package.json` and `package-lock.json` (`1.0.0`), and `PLUGIN_VERSION` in `src/version.ts` (sent to T3 Code as the client version; a test checks all four agree). The tag `v1.0.0` matches the manifest.
-2. Run `npm run notices` after `npm ci` and commit `THIRD_PARTY_NOTICES.md` (repo root and plugin folder) if it changed. It lists the packages bundled into `bin/plugin.js` with their license texts; a test fails when the files are stale.
-3. Tag `vX.Y.Z` and push the tag. The release workflow builds, checks that the tag matches the manifest, packs the plugin and attaches the `.streamDeckPlugin` file to a GitHub release, using the matching `CHANGELOG.md` section as the notes.
+1. Bump the version and add its `CHANGELOG.md` section; `test/assets.test.ts` lists every place that carries it.
+2. After `npm ci`, run `npm run notices` and commit any change to the notices.
+3. Tag `vX.Y.Z` and push the tag. `.github/workflows/release.yml` checks the tag against the manifest and publishes the release.
 
-Nightlies need nothing: `.github/workflows/nightly.yml` builds `main` whenever a push changes the plugin code (`src/`, the `.sdPlugin` folder, `package.json`, the lockfile or the Rollup config). Docs, site and change log pushes don't trigger it; run it by hand with **Actions → Nightly → Run workflow**. Each run stamps the manifest's fourth version part with the run number and publishes a pre-release titled `Nightly v1.0.0+nightly.N`, tagged `nightly-1.0.0.N`, with the change log's `[Unreleased]` section as notes, then removes the nightly before it. The tag changes every time because releases here are immutable: GitHub never lets a tag name be used again once a release has used it, so one rolling `nightly` tag can't work.
+Nightlies need nothing: see the header of `.github/workflows/nightly.yml`.

@@ -1,17 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+import { repoFiles, ROOT } from "./repo-files.ts";
 
 /** Every tracked SVG (and any new one that isn't ignored). */
-const svgFiles = (): string[] =>
-	execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "*.svg"], { cwd: ROOT, encoding: "utf8" })
-		.split("\n")
-		.filter(Boolean);
+const svgFiles = (): string[] => repoFiles().filter((f) => f.endsWith(".svg"));
 
 /** A small well-formedness check: balanced tags and no repeated attribute on one element. */
 export function checkSvg(src: string): string[] {
@@ -63,16 +58,20 @@ test("the plugin's icons are the ones the asset script produced", () => {
 	for (const [a, b] of pairs) assert.equal(readFileSync(join(ROOT, a), "utf8"), readFileSync(join(ROOT, b), "utf8"), a);
 });
 
-test("versions agree: manifest X.Y.Z.0, package X.Y.Z, MCP client constant", async () => {
+test("versions agree: manifest X.Y.Z.0, package X.Y.Z, MCP client constant, a change log section", async () => {
 	const { PLUGIN_NAME, PLUGIN_VERSION } = await import("../src/version.ts");
 	const manifest = JSON.parse(readFileSync(join(ROOT, "io.github.hsalazr.deck-for-t3code.sdPlugin/manifest.json"), "utf8"));
 	const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 	const lock = JSON.parse(readFileSync(join(ROOT, "package-lock.json"), "utf8"));
-	assert.equal(manifest.Version, `${PLUGIN_VERSION}.0`);
-	assert.equal(pkg.version, PLUGIN_VERSION);
+	const bump = "A release bumps all of these together: PLUGIN_VERSION in src/version.ts, the manifest's Version (four parts, X.Y.Z.0), package.json and package-lock.json";
+	assert.equal(manifest.Version, `${PLUGIN_VERSION}.0`, bump);
+	assert.equal(pkg.version, PLUGIN_VERSION, bump);
 	assert.equal(pkg.name, PLUGIN_NAME);
-	assert.equal(lock.version, PLUGIN_VERSION);
+	assert.equal(lock.version, PLUGIN_VERSION, bump);
 	assert.equal(lock.packages[""].name, PLUGIN_NAME);
+	const changelog = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8");
+	assert.match(changelog, new RegExp(`^## \\[${PLUGIN_VERSION.replaceAll(".", "\\.")}\\] - \\d{4}-\\d{2}-\\d{2}$`, "m"), `CHANGELOG.md needs a "## [${PLUGIN_VERSION}] - YYYY-MM-DD" section: the release notes come from it`);
+	assert.match(changelog, /^## \[Unreleased\]$/m, "CHANGELOG.md keeps an [Unreleased] section: the nightly's notes come from it");
 });
 
 test("third-party notices are current and ship in the plugin folder", async () => {

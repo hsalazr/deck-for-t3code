@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - **Usage key: short provider codes and compact titles.** Keys now prefix every limit with a short provider code (`CC` for Claude Code, `AGY` for Antigravity, `CDX` for Codex, `OC`, `CUR`, `KRO`, etc., and `CDX PLUS` / `CDX PRO` for hub plans) and compact long model-group labels while keeping `5H` / `WK` period suffixes visible so windows from different subscriptions stay distinguishable at a glance.
 - **Usage key: grouped Limit picker.** Every provider now gets its own group in the settings picker (built-in providers as well as hub and HTTP quota accounts), and the picker refreshes live when usage data updates.
+- **CI:** Nightly and release workflows now run on Linux (`ubuntu-latest`) instead of macOS runners, avoiding GitHub macOS runner queue timeouts.
 
 ## [1.2.4] - 2026-12-08
 

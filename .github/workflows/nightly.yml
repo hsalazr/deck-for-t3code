@@ -34,7 +34,7 @@ jobs:
   nightly:
     # GitHub only, and only from main: a nightly is "what main looks like now".
     if: github.server_url == 'https://github.com' && github.ref == 'refs/heads/main'
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -74,7 +74,14 @@ jobs:
           ' "$PLUGIN_DIR/manifest.json")
           base="${version%.*}"
           # The client version T3 Code sees: build metadata, so it never sorts before the stable one.
-          sed -i '' "s/^export const PLUGIN_VERSION = \".*\";/export const PLUGIN_VERSION = \"$base+nightly.$RUN\";/" src/version.ts
+          node -e '
+            const fs = require("fs");
+            const file = "src/version.ts";
+            const src = fs.readFileSync(file, "utf8");
+            const next = src.replace(/^export const PLUGIN_VERSION = ".*";/m, `export const PLUGIN_VERSION = "${process.argv[1]}";`);
+            if (next === src) throw new Error("PLUGIN_VERSION not found in src/version.ts");
+            fs.writeFileSync(file, next);
+          ' "$base+nightly.$RUN"
           grep -q "+nightly.$RUN" src/version.ts
           echo "version=$version" >> "$GITHUB_OUTPUT"
           # What people see: v<major>.<minor>.<patch>, with the nightly as build metadata.
@@ -91,7 +98,7 @@ jobs:
           npx streamdeck validate --no-update-check "$PLUGIN_DIR"
           mkdir -p dist
           npx streamdeck pack --no-update-check --output dist "$PLUGIN_DIR"
-          (cd dist && shasum -a 256 *.streamDeckPlugin > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          (cd dist && sha256sum *.streamDeckPlugin > SHA256SUMS.txt && cat SHA256SUMS.txt)
           ls -l dist
 
       # Lets anyone check a download came from this workflow:

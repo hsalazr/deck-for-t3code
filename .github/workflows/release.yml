@@ -14,7 +14,7 @@ jobs:
   release:
     # GitHub only: it publishes a GitHub Release. Mirrors such as Gitea run CI (ci.yml) but not this.
     if: github.server_url == 'https://github.com'
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -57,7 +57,7 @@ jobs:
           npx streamdeck validate --no-update-check "$PLUGIN_DIR"
           mkdir -p dist
           npx streamdeck pack --no-update-check --output dist "$PLUGIN_DIR"
-          (cd dist && shasum -a 256 *.streamDeckPlugin > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          (cd dist && sha256sum *.streamDeckPlugin > SHA256SUMS.txt && cat SHA256SUMS.txt)
           ls -l dist
 
       # Lets anyone check a download came from this workflow:

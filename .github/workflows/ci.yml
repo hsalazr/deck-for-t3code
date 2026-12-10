@@ -15,9 +15,8 @@ concurrency:
 jobs:
   test:
     # Linux: GitHub's hosted macOS runners can queue past the time limit when
-    # they're short (PR #38's runs on 2026-12-08 never got one). Nothing here
-    # needs macOS: the one test that does skips elsewhere, and the nightly and
-    # release workflows still run the whole suite on macOS.
+    # they're short. Nothing in the build or packaging needs macOS: the one
+    # macOS-only smoke test skips elsewhere.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

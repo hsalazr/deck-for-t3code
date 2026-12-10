@@ -8,7 +8,7 @@
  */
 import { isOpenPullRequest, isWorking, safeWebUrl, type CardState, type GoalSummary, type PullRequestStatus, type PullRequestSummary, type ThreadCard } from "./model.ts";
 import { coreLayout, cpuLevel, diskLevel, diskTitle, formatBytes, formatLoadShort, mainCluster, memoryLevel, usedPercent, type CpuStats, type DiskStats, type Level, type MachineSnapshot, type MachineStat, type MemoryStats } from "./machine.ts";
-import { formatDuration, type EmptyState, type Pace, type UsageMetric } from "./usage.ts";
+import { formatDuration, providerBrandColor, providerCode, type EmptyState, type Pace, type UsageMetric } from "./usage.ts";
 import { displayVersion, pendingUpdates, type UpdatesSnapshot } from "./updates.ts";
 import { agoText, countdownText, nextAgoChange, nextCountdownChange, scheduleText, type ScheduledTask, type TaskPick } from "./scheduled.ts";
 import type { Connection } from "./t3/monitor.ts";
@@ -1044,6 +1044,8 @@ export interface UsageKeyInput {
 	loading: boolean;
 	/** "bar" (default): bar, pace text, reset time. "ring": segmented ring, % in the middle. */
 	style?: "bar" | "ring";
+	/** Color the bar or ring with the provider's brand color instead of pace colors. */
+	providerColor?: boolean;
 	/** Why the limit isn't there, when T3 said (the provider reports no limits, or the hub failed). Used only when there is no metric. */
 	empty?: EmptyState;
 	/** The clock, for a ticket's expiry. Without it the bar style leaves the expiry out. */
@@ -1091,6 +1093,63 @@ const PACE_COLOR = { ahead: "#F5A524", over: "#FF242F", on: "#297EFF", under: "#
 const STALE = QUIET;
 const STALE_FILL = DIM;
 
+const titleUnits = (maxPx: number): number => maxPx / (14 * EM + 0.3 * 0.8);
+const fitsTitle = (s: string, maxPx: number): boolean => textWidth(s) <= titleUnits(maxPx);
+
+function stripProviderPrefix(label: string, provider: string): string {
+	const p = provider.trim();
+	if (!p) return label;
+	const escaped = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	const stripped = label.replace(new RegExp(`^${escaped}\\s*(?:·|:|-|\\s)\\s*`, "i"), "").trim();
+	return stripped || label;
+}
+
+function shortenPeriod(part: string): string {
+	const s = part.trim();
+	if (/^5[\s-]*hours?$/i.test(s)) return "5H";
+	if (/^weekly$/i.test(s)) return "WK";
+	if (/^monthly$/i.test(s)) return "MO";
+	if (/^daily$/i.test(s)) return "1D";
+	return s;
+}
+
+/**
+ * Short header for a Usage key: `<CODE> <LABEL>`, e.g. `CC WEEKLY`,
+ * `AGY GEMINI 5H`. Drops a duplicated provider prefix, removes filler words
+ * ("Models") and shortens window periods (`5-hour` → `5H`, `Weekly` → `WK`)
+ * when needed to fit, keeping the period suffix visible if a model group
+ * still has to truncate.
+ */
+export function usageTitle(metric: UsageMetric, maxPx = 120): string {
+	const code = providerCode(metric);
+	const raw = stripProviderPrefix(metric.label, metric.provider);
+	const full = `${code} ${raw}`.toUpperCase();
+	if (fitsTitle(full, maxPx)) return full;
+
+	const compact = raw
+		.replace(/\bmodels?\b/gi, "")
+		.replace(/\s+and\s+/gi, "/")
+		.replace(/\s*·\s*/g, " · ")
+		.replace(/\s+/g, " ")
+		.trim();
+	const parts = compact.split(" · ").map(shortenPeriod).filter(Boolean);
+	const joined = `${code} ${parts.join(" ")}`.toUpperCase();
+	if (fitsTitle(joined, maxPx)) return joined;
+
+	const last = parts.at(-1)?.toUpperCase() ?? "";
+	if (parts.length >= 2 && /^(5H|WK|MO|1D|\d+[HDW])$/.test(last)) {
+		const head = parts.slice(0, -1).join(" ").toUpperCase();
+		const prefix = `${code} `;
+		const suffix = ` ${last}`;
+		const room = titleUnits(maxPx) - textWidth(prefix) - textWidth(suffix);
+		if (room >= 3) {
+			const cut = truncate(head, room).replace(/[/·\- ]+…$/, "…");
+			return `${prefix}${cut}${suffix}`;
+		}
+	}
+	return fit(joined, maxPx, 14, 0.3);
+}
+
 /**
  * Usage tile: label, big used %, a bar with a tick at even pace (the share of
  * the window elapsed), how far ahead or under pace you are, and time to reset.
@@ -1103,16 +1162,16 @@ export function renderUsageKey(input: UsageKeyInput): string {
 		return renderMessage(message, SOFT, "USAGE");
 	}
 	const tickets = metric.credits && metric.credits.count > 0 ? metric.credits : undefined;
-	if (input.style === "ring") return renderUsageRing(metric, pace, !input.ok, tickets?.count);
+	const brand = input.providerColor ? providerBrandColor(metric) : undefined;
+	if (input.style === "ring") return renderUsageRing(metric, pace, !input.ok, tickets?.count, brand);
 	const used = Math.round(pace.used);
-	const severity = used >= 90 ? PACE_COLOR.over : used >= 75 ? PACE_COLOR.ahead : WHITE;
-	const fill = used >= 90 ? PACE_COLOR.over : pace.state === "ahead" ? PACE_COLOR.ahead : pace.state === "under" ? PACE_COLOR.under : PACE_COLOR.on;
+	const severity = brand ? WHITE : used >= 90 ? PACE_COLOR.over : used >= 75 ? PACE_COLOR.ahead : WHITE;
+	const fill = brand ?? (used >= 90 ? PACE_COLOR.over : pace.state === "ahead" ? PACE_COLOR.ahead : pace.state === "under" ? PACE_COLOR.under : PACE_COLOR.on);
 	const stale = !input.ok;
 
 	const parts: string[] = [`<rect width="${SIZE}" height="${SIZE}" fill="${BG}"/>`];
-	const title = metric.provider === "Claude" ? metric.label : `${metric.provider} ${metric.label}`;
-	// The width estimate runs ~7% wide for bold capitals, so this still ends inside the key.
-	parts.push(text(12, 26, fit(title.toUpperCase(), 128, 14, 0.3), { size: 14, weight: 800, fill: DIM, spacing: 0.3 }));
+	// Symmetric 12 px margins matching the bar (x=12..132).
+	parts.push(text(12, 26, usageTitle(metric, 120), { size: 14, weight: 800, fill: DIM, spacing: 0.3 }));
 
 	parts.push(text(12, 68, `${used}`, { size: 40, weight: 800, fill: stale ? STALE : severity }));
 	parts.push(text(12 + String(used).length * 23 + 2, 68, "%", { size: 20, weight: 700, fill: stale ? STALE : severity }));
@@ -1517,16 +1576,15 @@ const RING = { cx: 72, cy: 82, r: 45, width: 12, gapDeg: 5 };
  * clockwise from the top with usage. The white tick marks even pace (how much
  * of the window has passed); the fill colour says ahead or under.
  */
-function renderUsageRing(metric: UsageMetric, p: Pace, stale: boolean, tickets?: number): string {
+function renderUsageRing(metric: UsageMetric, p: Pace, stale: boolean, tickets?: number, brandColor?: string): string {
 	const segments = ringSegments(metric.window.windowDurationMins);
 	const gap = segments > 1 ? RING.gapDeg : 0;
 	const span = 360 / segments;
 	const usedDeg = (360 * Math.min(100, p.used)) / 100;
-	const fill = stale ? STALE_FILL : paceFill(p);
+	const fill = stale ? STALE_FILL : (brandColor ?? paceFill(p));
 
 	const parts: string[] = [`<rect width="${SIZE}" height="${SIZE}" fill="${BG}"/>`];
-	const title = metric.provider === "Claude" ? metric.label : `${metric.provider} ${metric.label}`;
-	parts.push(text(72, 22, fit(title.toUpperCase(), 132, 14, 0.3), { size: 14, weight: 800, fill: DIM, anchor: "middle", spacing: 0.3 }));
+	parts.push(text(72, 22, usageTitle(metric, 124), { size: 14, weight: 800, fill: DIM, anchor: "middle", spacing: 0.3 }));
 
 	for (let i = 0; i < segments; i++) {
 		const start = i * span + gap / 2;

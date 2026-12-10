@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MIN_FONT_PX, renderUsageKey } from "../src/render.ts";
+import { MIN_FONT_PX, renderUsageKey, usageTitle } from "../src/render.ts";
 import type { RpcAccess } from "../src/t3/rpc.ts";
 import { driverName, parseHubs, parseProviders, parseResetCredits, readConfigStream, UsageMonitor, type UsageSnapshot } from "../src/t3/usage-monitor.ts";
-import { defaultMetric, emptyState, formatDuration, hubDescription, hubKey, metricsOf, pace, pickMetric, type UsageMetric, type UsageWindow } from "../src/usage.ts";
+import { defaultMetric, DRIVER_COLORS, emptyState, formatDuration, hubDescription, hubKey, metricsOf, pace, pickMetric, providerBrandColor, providerCode, type UsageMetric, type UsageWindow } from "../src/usage.ts";
 
 const WEEK = 10080;
 const now = Date.parse("2026-11-03T12:00:00Z");
@@ -49,13 +49,82 @@ test("metrics flatten providers and default to the plain weekly window", () => {
 });
 
 test("usage tile shows used %, the pace marker and time to reset", () => {
-	const metric = { key: "k", provider: "Claude", label: "Weekly · Fable", window: week(70, 3.5) };
+	const metric = { key: "k", provider: "Claude", driver: "claudeAgent", label: "Weekly · Fable", window: week(70, 3.5) };
 	const markup = renderUsageKey({ metric, pace: pace(metric.window, now), ok: true, loading: false });
 	assert.ok(markup.includes(">70<"));
 	assert.ok(markup.includes("20% ahead"));
-	assert.ok(markup.includes("WEEKLY · FABLE"));
+	assert.ok(markup.includes(">CC WK FABLE<"));
 	assert.ok(markup.includes("resets in 3d 12h"));
 	assert.equal(formatDuration(90 * 60_000), "1h 30m");
+});
+
+test("short provider codes and compact titles keep multi-provider windows distinguishable", () => {
+	const m = (provider: string, label: string, extra: Partial<UsageMetric> = {}): UsageMetric => ({
+		key: "k", provider, label, window: week(30, 3, { label }), ...extra,
+	});
+	assert.equal(providerCode(m("Claude", "Weekly", { driver: "claudeAgent" })), "CC");
+	assert.equal(providerCode(m("Antigravity", "Weekly", { driver: "antigravity" })), "AGY");
+	assert.equal(providerCode(m("Codex", "Weekly", { driver: "codex" })), "CDX");
+	assert.equal(providerCode(m("Codex Plus", "Weekly", { driver: "codex", hub: { sourceId: "h", hubLabel: "H", driver: "Codex", driverId: "codex", plan: "Plus", name: "a" } })), "CDX PLUS");
+	assert.equal(providerCode(m("Custom Agent", "Weekly")), "CA");
+
+	assert.equal(usageTitle(m("Claude", "Weekly", { driver: "claudeAgent" })), "CC WEEKLY");
+	assert.equal(usageTitle(m("Claude", "Weekly · Fable", { driver: "claudeAgent" })), "CC WK FABLE");
+	assert.equal(usageTitle(m("Antigravity", "Gemini Models · 5-hour", { driver: "antigravity" })), "AGY GEMINI 5H");
+	assert.equal(usageTitle(m("Antigravity", "Gemini Models · Weekly", { driver: "antigravity" })), "AGY GEMINI WK");
+	assert.equal(usageTitle(m("Antigravity", "Antigravity · Weekly", { driver: "antigravity" })), "AGY WEEKLY");
+	// Long model-group names keep their period suffix pinned so 5-hour and Weekly stay distinct.
+	const fiveH = usageTitle(m("Antigravity", "Claude and GPT models · 5-hour", { driver: "antigravity" }));
+	const weekly = usageTitle(m("Antigravity", "Claude and GPT models · Weekly", { driver: "antigravity" }));
+	assert.ok(fiveH.startsWith("AGY ") && fiveH.endsWith(" 5H"), fiveH);
+	assert.ok(weekly.startsWith("AGY ") && weekly.endsWith(" WK"), weekly);
+	assert.notEqual(fiveH, weekly);
+});
+
+test("provider brand color mode colors the bar and ring by provider while keeping stale grey", () => {
+	const claude: UsageMetric = { key: "claudeAgent:seven_day", provider: "Claude", driver: "claudeAgent", label: "Weekly", window: week(37, 5) };
+	const agy: UsageMetric = { key: "antigravity:gemini_5h", provider: "Antigravity", driver: "antigravity", label: "Gemini Models · 5-hour", window: week(81, 0.1, { windowDurationMins: 300 }) };
+	assert.equal(providerBrandColor(claude), DRIVER_COLORS.claudeAgent);
+	assert.equal(providerBrandColor(agy), DRIVER_COLORS.antigravity);
+
+	const claudeBar = renderUsageKey({ metric: claude, pace: pace(claude.window, now), ok: true, loading: false, providerColor: true });
+	const agyBar = renderUsageKey({ metric: agy, pace: pace(agy.window, now), ok: true, loading: false, providerColor: true });
+	const agyRing = renderUsageKey({ metric: agy, pace: pace(agy.window, now), ok: true, loading: false, style: "ring", providerColor: true });
+	const agyStale = renderUsageKey({ metric: agy, pace: pace(agy.window, now), ok: false, loading: false, providerColor: true });
+
+	assert.ok(claudeBar.includes(`fill="${DRIVER_COLORS.claudeAgent}"`), "Claude bar uses Claude orange");
+	assert.ok(agyBar.includes(`fill="${DRIVER_COLORS.antigravity}"`), "Antigravity bar uses Antigravity violet");
+	assert.ok(agyBar.includes(">AGY GEMINI 5H<"));
+	assert.ok(agyRing.includes(`stroke="${DRIVER_COLORS.antigravity}"`), "Antigravity ring uses Antigravity violet");
+	assert.ok(!agyStale.includes(DRIVER_COLORS.antigravity), "stale key falls back to grey");
+	for (const svg of [claudeBar, agyBar, agyRing, agyStale]) assert.ok(fontSizes(svg).every((n) => n >= MIN_FONT_PX));
+});
+
+test("T3 0.1.15 fields: needsUsageAccess empty state and HTTP quotaAccounts", () => {
+	const providers = parseProviders({
+		providers: [
+			{ instanceId: "opencode", driver: "opencode", displayName: "OpenCode", usageLimits: { checkedAt: "t", windows: [], needsUsageAccess: true } },
+		],
+	});
+	assert.equal(providers[0]!.unavailable?.reason, "needsAccess");
+	assert.deepEqual(emptyState(providers, [], "opencode:weekly"), { name: "OpenCode", text: "Grant access in T3" });
+
+	const { accounts } = parseHubs([
+		{
+			id: "acme-quota",
+			kind: "http",
+			label: "Acme Quota",
+			checkedAt: "2026-12-10T00:00:00Z",
+			accounts: [],
+			quotaAccounts: [
+				{ id: "team-pool", label: "Team Pool", windows: [win("w1", { label: "Monthly", usedPercent: 45 })] },
+			],
+		},
+	]);
+	assert.equal(accounts.length, 1);
+	assert.equal(accounts[0]!.displayName, "Team Pool");
+	assert.equal(accounts[0]!.windows[0]!.usedPercent, 45);
+	assert.equal(hubDescription(accounts[0]!.hub!), "Acme Quota · Team Pool");
 });
 
 test("ring style: a segment per day (weekly) or hour (5-hour), % in the middle, no text", async () => {

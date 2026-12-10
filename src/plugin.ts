@@ -68,6 +68,13 @@ monitor.on("change", (snapshot) => {
 	sendStatus().catch((error: unknown) => log(`status update failed: ${describe(error)}`));
 });
 
+usage.on("change", () => {
+	// Keep an open Usage key property inspector's Limit picker current when usage refreshes.
+	streamDeck.ui
+		.sendToPropertyInspector({ type: "metrics", metrics: deck.usageMetrics(), defaultKey: deck.usageDefaultKey() ?? null })
+		.catch(() => {});
+});
+
 async function sendStatus(): Promise<void> {
 	const status = await monitor.status();
 	await streamDeck.ui.sendToPropertyInspector({ type: "status", ...status });

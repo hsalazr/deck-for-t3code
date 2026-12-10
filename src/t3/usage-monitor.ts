@@ -295,7 +295,8 @@ export function parseResetCredits(raw: unknown): ResetCredits | undefined {
 	return { count: total, ...(next ? { nextExpiresAt: next } : {}) };
 }
 
-function parseUnavailable(raw: unknown): UsageUnavailable | undefined {
+function parseUnavailable(raw: unknown, needsUsageAccess?: unknown): UsageUnavailable | undefined {
+	if (needsUsageAccess === true) return { reason: "needsAccess" };
 	const reason = isObject(raw) ? raw.reason : undefined;
 	return reason === "unsupported" || reason === "probeFailed" ? { reason } : undefined;
 }
@@ -304,7 +305,7 @@ function parseUnavailable(raw: unknown): UsageUnavailable | undefined {
 function parseLimits(raw: unknown): Pick<UsageProvider, "checkedAt" | "windows" | "resetCredits" | "unavailable"> | null {
 	if (!isObject(raw)) return null;
 	const resetCredits = parseResetCredits(raw.resetCredits);
-	const unavailable = parseUnavailable(raw.unavailable);
+	const unavailable = parseUnavailable(raw.unavailable, raw.needsUsageAccess);
 	return { checkedAt: str(raw.checkedAt), windows: parseWindows(raw.windows), ...(resetCredits ? { resetCredits } : {}), ...(unavailable ? { unavailable } : {}) };
 }
 
@@ -322,7 +323,7 @@ export function parseProviders(config: unknown): UsageProvider[] {
 		if (!limits) continue;
 		const driver = str(p.driver);
 		const instanceId = str(p.instanceId) ?? str(p.id) ?? driver ?? "provider";
-		out.push({ instanceId, displayName: str(p.displayName) ?? driverName(driver ?? instanceId), ...limits });
+		out.push({ instanceId, ...(driver ? { driver } : {}), displayName: str(p.displayName) ?? driverName(driver ?? instanceId), ...limits });
 	}
 	const names = new Map<string, number>();
 	for (const p of out) names.set(p.displayName, (names.get(p.displayName) ?? 0) + 1);
@@ -330,9 +331,9 @@ export function parseProviders(config: unknown): UsageProvider[] {
 }
 
 /**
- * Hub accounts from a `usageLimitSourcesUpdated` payload. Each becomes a
- * provider-like entry keyed by `hubKey`, named for its plan ("Codex Plus") or,
- * with no plan, its hub: never its email.
+ * Hub and HTTP quota accounts from a `usageLimitSourcesUpdated` payload. Each
+ * becomes a provider-like entry keyed by `hubKey`, named for its plan
+ * ("Codex Plus"), quota label, or hub: never its email.
  */
 export function parseHubs(sources: unknown): { accounts: UsageProvider[]; hubs: HubStatus[] } {
 	const accounts: UsageProvider[] = [];
@@ -342,16 +343,47 @@ export function parseHubs(sources: unknown): { accounts: UsageProvider[]; hubs: 
 		const sourceId = str(source.id);
 		if (!sourceId) continue;
 		const hubLabel = str(source.label) ?? sourceId;
+		const sourceCheckedAt = str(source.checkedAt);
 		hubs.push({ id: sourceId, label: hubLabel, ...(str(source.error) ? { error: true } : {}) });
 		for (const a of Array.isArray(source.accounts) ? source.accounts : []) {
 			if (!isObject(a)) continue;
 			const accountId = str(a.id);
 			const limits = parseLimits(a.usageLimits);
 			if (!accountId || !limits) continue;
-			const driver = driverName(str(a.driver) ?? "");
+			const rawDriver = str(a.driver);
+			const driver = driverName(rawDriver ?? "");
 			const plan = str(a.plan);
-			const hub: HubAccount = { sourceId, hubLabel, driver, name: accountId.replace(/\.json$/i, ""), ...(str(a.email) ? { email: str(a.email) } : {}), ...(plan ? { plan } : {}) };
-			accounts.push({ instanceId: hubKey(sourceId, accountId, str(a.workspaceId)), displayName: plan ? `${driver} ${plan}` : hubLabel, ...limits, hub });
+			const hub: HubAccount = {
+				sourceId,
+				hubLabel,
+				driver,
+				...(rawDriver ? { driverId: rawDriver } : {}),
+				name: accountId.replace(/\.json$/i, ""),
+				...(str(a.email) ? { email: str(a.email) } : {}),
+				...(plan ? { plan } : {}),
+			};
+			accounts.push({
+				instanceId: hubKey(sourceId, accountId, str(a.workspaceId)),
+				...(rawDriver ? { driver: rawDriver } : {}),
+				displayName: plan ? `${driver} ${plan}` : hubLabel,
+				...limits,
+				hub,
+			});
+		}
+		for (const q of Array.isArray(source.quotaAccounts) ? source.quotaAccounts : []) {
+			if (!isObject(q)) continue;
+			const accountId = str(q.id);
+			if (!accountId) continue;
+			const label = str(q.label) ?? accountId;
+			const windows = parseWindows(q.windows);
+			const hub: HubAccount = { sourceId, hubLabel, driver: "", name: label };
+			accounts.push({
+				instanceId: hubKey(sourceId, `quota:${accountId}`),
+				displayName: label,
+				checkedAt: sourceCheckedAt,
+				windows,
+				hub,
+			});
 		}
 	}
 	return { accounts, hubs };

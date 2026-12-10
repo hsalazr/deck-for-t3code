@@ -30,8 +30,8 @@ const offline = (reason?: string): Connection => ({ kind: "offline", detail: "",
 const now = Date.parse("2026-11-03T12:00:00Z");
 const week = (usedPercent: number, daysLeft: number, extra: Partial<UsageWindow> = {}): UsageWindow => ({
 	id: "seven_day", label: "Weekly", usedPercent, windowDurationMins: 10080, resetsAt: new Date(now + daysLeft * 86_400_000).toISOString(), ...extra });
-const usage = (w: UsageWindow, okFlag = true, style: "bar" | "ring" = "bar", provider = "Claude") =>
-	renderUsageKey({ metric: { key: "k", provider, label: w.label, window: w }, pace: pace(w, now), ok: okFlag, loading: false, style });
+const usage = (w: UsageWindow, okFlag = true, style: "bar" | "ring" = "bar", provider = "Claude", opts: { driver?: string; providerColor?: boolean } = {}) =>
+	renderUsageKey({ metric: { key: "k", provider, ...(opts.driver ? { driver: opts.driver } : {}), label: w.label, window: w }, pace: pace(w, now), ok: okFlag, loading: false, style, providerColor: opts.providerColor });
 const pr = (status: PullRequestStatus, number = 42) => ({ number, url: `https://git.example.com/acme/api/pulls/${number}`, status });
 const tickets = (w: UsageWindow, count: number, expiresInDays?: number, style: "bar" | "ring" = "bar", provider = "Claude", okFlag = true) =>
 	renderUsageKey({
@@ -177,7 +177,13 @@ const sections: [string, [string, string][]][] = [
 		["bar · under", usage(week(12, 3.5))],
 		["bar · 100%", usage(week(100, 0.4, { label: "5-hour", windowDurationMins: 300 }))],
 		["bar · stale", usage(week(55, 2), false)],
-		["bar · other provider", usage(week(33, 5, { label: "Weekly" }), true, "bar", "Codex")],
+		["bar · other provider", usage(week(33, 5, { label: "Weekly" }), true, "bar", "Codex", { driver: "codex" })],
+		["bar · CC brand color", usage(week(37, 5, { label: "Weekly" }), true, "bar", "Claude", { driver: "claudeAgent", providerColor: true })],
+		["bar · AGY Gemini 5h (brand)", usage(week(81, 0.1, { label: "Gemini Models · 5-hour", windowDurationMins: 300 }), true, "bar", "Antigravity", { driver: "antigravity", providerColor: true })],
+		["bar · AGY Gemini wk (brand)", usage(week(22, 6.8, { label: "Gemini Models · Weekly" }), true, "bar", "Antigravity", { driver: "antigravity", providerColor: true })],
+		["bar · AGY Claude/GPT 5h", usage(week(12, 0.15, { label: "Claude and GPT models · 5-hour", windowDurationMins: 300 }), true, "bar", "Antigravity", { driver: "antigravity", providerColor: true })],
+		["ring · CC brand color", usage(week(37, 5, { label: "Weekly" }), true, "ring", "Claude", { driver: "claudeAgent", providerColor: true })],
+		["ring · AGY Gemini 5h (brand)", usage(week(81, 0.1, { label: "Gemini Models · 5-hour", windowDurationMins: 300 }), true, "ring", "Antigravity", { driver: "antigravity", providerColor: true })],
 		["ring · ahead", usage(week(62, 3.5), true, "ring")],
 		["ring · 5-hour", usage(week(30, 0.1, { label: "5-hour", windowDurationMins: 300 }), true, "ring")],
 		["ring · stale", usage(week(100, 1), false, "ring")],

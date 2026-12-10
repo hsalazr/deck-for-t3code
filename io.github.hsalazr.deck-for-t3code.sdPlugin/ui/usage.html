@@ -5,12 +5,14 @@
   <h3>This key</h3>
   <div class="row"><label>Limit</label><select id="metric" disabled><option>Loading…</option></select></div>
   <div class="row"><label>Style</label><select id="style"><option value="bar">Bar, pace and reset time</option><option value="ring">Ring (one segment per day or hour)</option></select></div>
-  <div class="hint">Accounts served through a hub (CLIProxyAPI) are listed under the hub's name and the account. A ticket mark with a number means banked reset tickets: the plugin only shows them; redeem one in T3 Code. T3 Code on a Mac doesn't report tickets for a Claude account signed in here, so that one shows none. The bar fills with usage. The white tick marks even pace: how much of the window has passed. <b>Ahead</b> means you're using it faster than time passes, <b>under</b> means you have headroom. Press the key to refresh.</div>
+  <div class="row"><label>Color</label><div class="check"><input type="checkbox" id="providerColor"><label for="providerColor">Use provider brand color</label></div></div>
+  <div class="hint">By default the bar or ring uses pace colors (green under, blue on pace, amber ahead, red near the cap). Check <b>Use provider brand color</b> to color it by provider (e.g. Claude orange, Antigravity violet) so keys for different subscriptions stand apart at a glance. Keys use short provider codes (<code>CC</code>, <code>AGY</code>, <code>CDX</code>…). Accounts served through a hub (CLIProxyAPI) or HTTP quota source are grouped under their source and account. A ticket mark with a number means banked reset tickets: the plugin only shows them; redeem one in T3 Code. T3 Code on a Mac doesn't report tickets for a Claude account signed in here, so that one shows none. The white tick marks even pace: how much of the window has passed. Press the key to refresh.</div>
   <div id="globals"></div>
   <script src="common.js"></script>
   <script>
     const select = document.getElementById("metric");
     const style = document.getElementById("style");
+    const providerColor = document.getElementById("providerColor");
     let metrics = [];
     let defaultKey = null;
     function render() {
@@ -19,15 +21,16 @@
       if (metrics.length === 0) { select.append(new Option("No usage data from T3 yet", "")); select.disabled = true; return; }
       // The plugin says which limit a key with no pick shows (Claude's weekly window, else another provider's weekly one).
       const fallback = metrics.find((m) => m.key === defaultKey) ?? metrics[0];
-      select.append(new Option(`Default (${fallback.label})`, ""));
+      const fallbackLabel = fallback.provider ? `${fallback.provider} · ${fallback.label}` : fallback.label;
+      select.append(new Option(`Default (${fallbackLabel})`, ""));
       const tickets = (m) => (m.tickets ? " · " + m.tickets + (m.tickets === 1 ? " reset ticket" : " reset tickets") : "");
-      const text = (m, prefix) => prefix + m.label + "  (" + m.used + "%)" + tickets(m);
-      // T3's own providers are listed flat; each hub account gets a group named by its hub, driver and email or plan.
+      const text = (m) => m.label + "  (" + m.used + "%)" + tickets(m);
+      // Group limits by provider (for T3's own providers) or by hub/account description.
       const groups = new Map();
       for (const m of metrics) {
-        if (!m.account) { select.append(new Option(text(m, m.provider === "Claude" ? "" : m.provider + " · "), m.key)); continue; }
-        if (!groups.has(m.account)) { const g = document.createElement("optgroup"); g.label = m.account; groups.set(m.account, g); }
-        groups.get(m.account).append(new Option(text(m, ""), m.key));
+        const heading = m.account || m.provider || "Provider";
+        if (!groups.has(heading)) { const g = document.createElement("optgroup"); g.label = heading; groups.set(heading, g); }
+        groups.get(heading).append(new Option(text(m), m.key));
       }
       for (const g of groups.values()) select.append(g);
       if (saved && !metrics.some((m) => m.key === saved)) select.append(new Option((saved.startsWith("~") ? "Hub account limit" : saved) + " (not reported now)", saved));
@@ -37,7 +40,11 @@
     // Usage may still be loading when the inspector opens: ask every 2 s until T3 reports something.
     let poll;
     const ask = () => PI.toPlugin({ type: "listMetrics" });
-    PI.onSettings = () => { style.value = PI.settings.style === "ring" ? "ring" : "bar"; render(); };
+    PI.onSettings = () => {
+      style.value = PI.settings.style === "ring" ? "ring" : "bar";
+      providerColor.checked = PI.settings.providerColor === true;
+      render();
+    };
     PI.on("metrics", (msg) => {
       metrics = msg.metrics ?? [];
       defaultKey = msg.defaultKey ?? null;
@@ -47,6 +54,7 @@
     PI.whenReady(() => { ask(); poll = setInterval(ask, 2000); });
     select.addEventListener("change", () => PI.setSettings({ metric: select.value || undefined }));
     style.addEventListener("change", () => PI.setSettings({ style: style.value }));
+    providerColor.addEventListener("change", () => PI.setSettings({ providerColor: providerColor.checked || undefined }));
     mountStatus();
     mountGlobals();
   </script>

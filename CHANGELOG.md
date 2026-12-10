@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- **Usage key: Use provider brand color** (per-key checkbox in key settings, off by default). Colors the bar or ring with the provider's brand color (e.g. Claude orange, Antigravity violet, Codex emerald) instead of pace colors, while keeping the white even-pace tick, pace text and grey stale state.
+- **Usage key: T3 Code 0.1.15 usage fields.** Handles `needsUsageAccess: true` (`Grant access in T3`) and HTTP quota sources (`quotaAccounts`) alongside CLIProxyAPI hubs.
+
+### Changed
+
+- **Usage key: short provider codes and compact titles.** Keys now prefix every limit with a short provider code (`CC` for Claude Code, `AGY` for Antigravity, `CDX` for Codex, `OC`, `CUR`, `KRO`, etc., and `CDX PLUS` / `CDX PRO` for hub plans) and compact long model-group labels while keeping `5H` / `WK` period suffixes visible so windows from different subscriptions stay distinguishable at a glance.
+- **Usage key: grouped Limit picker.** Every provider now gets its own group in the settings picker (built-in providers as well as hub and HTTP quota accounts), and the picker refreshes live when usage data updates.
+
 ## [1.2.4] - 2026-12-08
 
 Security and stability update of the libraries bundled into the plugin. No change to what the keys do.

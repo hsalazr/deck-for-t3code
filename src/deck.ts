@@ -60,6 +60,8 @@ export type OverviewTap = "threads" | "urgent";
 export type KeySettings = {
 	metric?: string;
 	style?: "bar" | "ring" | KeyStyle;
+	/** Usage keys: color the bar or ring with the provider's brand color instead of pace colors. */
+	providerColor?: boolean;
 	stat?: MachineStat | "load";
 	path?: string;
 	action?: ThreadActionName;
@@ -796,6 +798,7 @@ export class Deck {
 						ok: usage.ok,
 						loading: usage.fetchedAt === 0 && usage.ok === false && usage.detail === "Loading…",
 						style: entry.settings.style === "ring" ? "ring" : "bar",
+						providerColor: entry.settings.providerColor === true,
 					}),
 				};
 			}

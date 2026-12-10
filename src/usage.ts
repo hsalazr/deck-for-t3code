@@ -25,15 +25,17 @@ export interface ResetCredits {
 
 /** Why T3 reports no windows for a provider or account. */
 export interface UsageUnavailable {
-	reason: "unsupported" | "probeFailed";
+	reason: "unsupported" | "probeFailed" | "needsAccess";
 }
 
-/** An account served through a hub (CLIProxyAPI). Emails are for the settings picker only, never for a key. */
+/** An account served through a hub (CLIProxyAPI) or HTTP quota source. Emails are for the settings picker only, never for a key. */
 export interface HubAccount {
 	sourceId: string;
 	hubLabel: string;
-	/** Driver name, e.g. "Codex". */
+	/** Driver name, e.g. "Codex". Empty for an HTTP quota source without a driver. */
 	driver: string;
+	/** Raw T3 driver id when known, e.g. "codex". */
+	driverId?: string;
 	email?: string;
 	plan?: string;
 	/** The account id without ".json": what T3 itself calls an account that has no email. */
@@ -50,6 +52,8 @@ export interface HubStatus {
 export interface UsageProvider {
 	/** Provider instance id, e.g. "claudeAgent". */
 	instanceId: string;
+	/** Raw T3 driver id when known, e.g. "claudeAgent", "antigravity", "codex". */
+	driver?: string;
 	displayName: string;
 	checkedAt?: string;
 	windows: UsageWindow[];
@@ -63,6 +67,8 @@ export interface UsageMetric {
 	/** `<providerInstanceId>:<windowId>`, stable across polls. */
 	key: string;
 	provider: string;
+	/** Raw T3 driver id when known, e.g. "claudeAgent", "antigravity". */
+	driver?: string;
 	label: string;
 	window: UsageWindow;
 	checkedAt?: string;
@@ -110,9 +116,10 @@ export function hubKey(sourceId: string, accountId: string, workspaceId?: string
 	return `~hub:${encodeURIComponent(sourceId)}:${short(accountId)}:${short(workspaceId ?? "")}`;
 }
 
-/** Picker text for a hub account: which hub, which driver, then who (email, else the account's name) and its plan. */
+/** Picker text for a hub account: which hub, which driver (when known), then who (email, else the account's name) and its plan. */
 export function hubDescription(h: HubAccount): string {
-	return `${h.hubLabel} · ${h.driver} · ${h.email ?? h.name}${h.plan ? ` (${h.plan})` : ""}`;
+	const head = h.driver ? `${h.hubLabel} · ${h.driver}` : h.hubLabel;
+	return `${head} · ${h.email ?? h.name}${h.plan ? ` (${h.plan})` : ""}`;
 }
 
 /** Flattens providers into pickable metrics, weekly first. */
@@ -120,7 +127,16 @@ export function metricsOf(providers: readonly UsageProvider[]): UsageMetric[] {
 	const metrics: UsageMetric[] = [];
 	for (const p of providers) {
 		for (const w of p.windows) {
-			metrics.push({ key: `${p.instanceId}:${w.id}`, provider: p.displayName, label: w.label, window: w, checkedAt: p.checkedAt, credits: p.resetCredits, hub: p.hub });
+			metrics.push({
+				key: `${p.instanceId}:${w.id}`,
+				provider: p.displayName,
+				...(p.driver ? { driver: p.driver } : {}),
+				label: w.label,
+				window: w,
+				checkedAt: p.checkedAt,
+				credits: p.resetCredits,
+				hub: p.hub,
+			});
 		}
 	}
 	return metrics;
@@ -163,6 +179,7 @@ export function emptyState(providers: readonly UsageProvider[], hubs: readonly H
 	const owner = providers.filter((p) => key.startsWith(`${p.instanceId}:`)).sort((a, b) => b.instanceId.length - a.instanceId.length)[0];
 	if (owner) {
 		if (owner.windows.length > 0) return { name: owner.displayName, text: "Limit not reported" };
+		if (owner.unavailable?.reason === "needsAccess") return { name: owner.displayName, text: "Grant access in T3" };
 		if (owner.unavailable?.reason === "unsupported") return { name: owner.displayName, text: "No plan limits" };
 		if (owner.unavailable?.reason === "probeFailed") return { name: owner.displayName, text: "Couldn't read limits" };
 		return { name: owner.displayName, text: "No limits reported" };
@@ -170,6 +187,85 @@ export function emptyState(providers: readonly UsageProvider[], hubs: readonly H
 	// A hub that failed has no accounts, so the key's account is gone with it.
 	const hub = hubs.find((h) => h.error && key.startsWith(`~hub:${encodeURIComponent(h.id)}:`));
 	return hub ? { name: hub.label, text: "Hub unavailable" } : undefined;
+}
+
+/** Short codes shown on Usage keys so multi-provider decks stay scannable (CC for Claude Code, AGY for Antigravity…). */
+export const DRIVER_CODES: Record<string, string> = {
+	claudeAgent: "CC",
+	antigravity: "AGY",
+	codex: "CDX",
+	cursor: "CUR",
+	opencode: "OC",
+	grok: "GRK",
+	fx: "FX",
+	kiro: "KRO",
+	muse: "MSE",
+	pi: "PI",
+	acpRegistry: "ACP",
+};
+
+/** Brand colors for each driver (matching T3 Code 0.1.15, calibrated for dark Stream Deck keys). */
+export const DRIVER_COLORS: Record<string, string> = {
+	claudeAgent: "#D97757",
+	antigravity: "#8C7BD1",
+	codex: "#10B981",
+	opencode: "#5B9BBD",
+	pi: "#4D9F8A",
+	muse: "#2E7BFF",
+	cursor: "#A3AAB8",
+	grok: "#E5E7EB",
+	kiro: "#A855F7",
+	fx: "#EAB308",
+	acpRegistry: "#38BDF8",
+};
+
+const NAME_TO_DRIVER: readonly [RegExp, string][] = [
+	[/^claude\b/i, "claudeAgent"],
+	[/^antigravity\b/i, "antigravity"],
+	[/^codex\b/i, "codex"],
+	[/^cursor\b/i, "cursor"],
+	[/^opencode\b/i, "opencode"],
+	[/^grok\b/i, "grok"],
+	[/^kiro\b/i, "kiro"],
+	[/^muse\b/i, "muse"],
+	[/^fx\b/i, "fx"],
+	[/^pi\b/i, "pi"],
+	[/^acp\b/i, "acpRegistry"],
+];
+
+/** Resolves a metric's driver id from `driver`, `hub.driverId`, or its display name. */
+export function resolveDriver(metric: Pick<UsageMetric, "provider" | "driver" | "hub">): string | undefined {
+	if (metric.driver && (metric.driver in DRIVER_CODES || metric.driver in DRIVER_COLORS)) return metric.driver;
+	if (metric.hub?.driverId && (metric.hub.driverId in DRIVER_CODES || metric.hub.driverId in DRIVER_COLORS)) return metric.hub.driverId;
+	for (const candidate of [metric.hub?.driver, metric.provider]) {
+		if (!candidate) continue;
+		for (const [re, id] of NAME_TO_DRIVER) if (re.test(candidate.trim())) return id;
+	}
+	return metric.driver ?? metric.hub?.driverId;
+}
+
+/**
+ * Short provider prefix for a Usage key tile: "CC", "AGY", "CDX"…
+ * Hub accounts with a plan keep the plan so Plus and Pro stay distinct ("CDX PLUS", "CDX PRO").
+ */
+export function providerCode(metric: Pick<UsageMetric, "provider" | "driver" | "hub">): string {
+	const driver = resolveDriver(metric);
+	const code = driver ? DRIVER_CODES[driver] : undefined;
+	if (metric.hub?.plan && code) return `${code} ${metric.hub.plan.toUpperCase()}`;
+	if (code) return code;
+	const clean = metric.provider.replace(/[^A-Za-z0-9 ]+/g, " ").trim();
+	const words = clean.split(/\s+/).filter(Boolean);
+	if (words.length === 0) return "USE";
+	if (words.length === 1) return words[0]!.slice(0, 4).toUpperCase();
+	return words.map((w) => w[0]!).join("").slice(0, 4).toUpperCase();
+}
+
+const DEFAULT_BRAND_COLOR = "#297EFF";
+
+/** Brand fill color for a metric when "Use provider brand color" is enabled. */
+export function providerBrandColor(metric: Pick<UsageMetric, "provider" | "driver" | "hub">): string {
+	const driver = resolveDriver(metric);
+	return (driver ? DRIVER_COLORS[driver] : undefined) ?? DEFAULT_BRAND_COLOR;
 }
 
 /** "6d 18h", "5h 12m", "42m". */

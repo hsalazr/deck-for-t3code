@@ -124,6 +124,17 @@ const exists = (p: string): Promise<boolean> =>
 
 /** Reads `userdata/server-runtime.json`, which T3 rewrites on every start, and returns its (validated) origin. */
 export async function readServerOrigin(loc: T3Location, deps: { appInstalled?: () => Promise<boolean> } = {}): Promise<string> {
+	return (await readServerRuntime(loc, deps)).origin;
+}
+
+/** Where T3's server listens, and the pid that wrote it (when the file says). */
+export interface ServerRuntime {
+	origin: string;
+	pid?: number;
+}
+
+/** `readServerOrigin`, also returning the server's pid. */
+export async function readServerRuntime(loc: T3Location, deps: { appInstalled?: () => Promise<boolean> } = {}): Promise<ServerRuntime> {
 	checkHome(loc);
 	const file = path.join(loc.home, "userdata", "server-runtime.json");
 	let raw: string;
@@ -161,12 +172,61 @@ export async function readServerOrigin(loc: T3Location, deps: { appInstalled?: (
 			throw new T3Error("not-running", `T3 Code is not running (${why}).`);
 		}
 	}
-	if (state.origin !== undefined && state.origin !== null && state.origin !== "") return loopbackOrigin(state.origin);
+	const pid = typeof state.pid === "number" && Number.isInteger(state.pid) && state.pid > 0 ? { pid: state.pid } : {};
+	if (state.origin !== undefined && state.origin !== null && state.origin !== "") return { origin: loopbackOrigin(state.origin), ...pid };
 	if (typeof state.port === "number" && Number.isInteger(state.port) && state.port > 0 && state.port < 65536) {
-		return loopbackOrigin(`http://127.0.0.1:${state.port}`);
+		return { origin: loopbackOrigin(`http://127.0.0.1:${state.port}`), ...pid };
 	}
 	throw new T3Error("server-error", "server-runtime.json has no origin");
 }
+
+const pidAlive = (pid: number): boolean => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		// ESRCH (gone) or EPERM (reused by another user's process): not our T3 Code any more.
+		return false;
+	}
+};
+
+/**
+ * The server origin per T3 home, kept in memory so polls don't re-read
+ * server-runtime.json. An entry is used only while the pid that wrote the
+ * file is alive (T3 rewrites the file on every start, with its new pid); a
+ * caller that couldn't reach the origin calls `forget()`, so the next call
+ * reads the file again. Same checks as `readServerOrigin`: only a validated
+ * loopback origin is ever cached.
+ */
+export class ServerOrigins {
+	readonly #cache = new Map<string, ServerRuntime>();
+	readonly #read: (loc: T3Location) => Promise<ServerRuntime>;
+	readonly #alive: (pid: number) => boolean;
+
+	constructor(deps: { read?: (loc: T3Location) => Promise<ServerRuntime>; alive?: (pid: number) => boolean } = {}) {
+		this.#read = deps.read ?? ((loc) => readServerRuntime(loc));
+		this.#alive = deps.alive ?? pidAlive;
+	}
+
+	async get(loc: T3Location): Promise<string> {
+		checkHome(loc);
+		const hit = this.#cache.get(loc.home);
+		if (hit && (hit.pid === undefined || this.#alive(hit.pid))) return hit.origin;
+		this.#cache.delete(loc.home);
+		const runtime = await this.#read(loc);
+		this.#cache.set(loc.home, runtime);
+		return runtime.origin;
+	}
+
+	/** The origin didn't answer (or the home moved): read the file again next time. No argument: every home. */
+	forget(loc?: T3Location): void {
+		if (loc) this.#cache.delete(loc.home);
+		else this.#cache.clear();
+	}
+}
+
+/** Shared by the whole plugin. */
+export const defaultOrigins = new ServerOrigins();
 
 /**
  * The CLI is only run if it is a regular file owned by you (or root) that
@@ -304,6 +364,8 @@ export class TokenStore extends EventEmitter<{ log: [string] }> {
 	readonly #minting = new Map<CredentialKind, Promise<StoredCredential>>();
 	readonly #lastMint = new Map<CredentialKind, { at: number; error?: Error }>();
 	readonly #renewFailedAt = new Map<CredentialKind, number>();
+	/** Parsed credential files, by the file's identity (inode, size, mtime) when it was read. */
+	readonly #cache = new Map<CredentialKind, { stamp: string; credential: StoredCredential | null }>();
 	#pendingLock: Promise<unknown> = Promise.resolve();
 
 	/** The global setting: the actions token can only be minted or used while this is true. */
@@ -328,22 +390,26 @@ export class TokenStore extends EventEmitter<{ log: [string] }> {
 		return path.join(this.dir, "pending-revoke.json");
 	}
 
-	/** The stored credential as-is (expired or not), or null. */
-	async load(kind: CredentialKind): Promise<StoredCredential | null> {
+	/**
+	 * The stored credential as-is (expired or not), or null. Kept in memory
+	 * and read again only when the file changed (another copy of the plugin
+	 * may write it), or with `fresh`.
+	 */
+	async load(kind: CredentialKind, opts: { fresh?: boolean } = {}): Promise<StoredCredential | null> {
+		const file = this.file(kind);
+		let stamp: string;
 		try {
-			const stored = JSON.parse(await fs.readFile(this.file(kind), "utf8")) as Partial<StoredCredential>;
-			if (typeof stored.token !== "string" || !stored.token) return null;
-			if (typeof stored.sessionId !== "string" || typeof stored.expiresAt !== "string") return null;
-			return {
-				origin: typeof stored.origin === "string" ? stored.origin : "",
-				sessionId: stored.sessionId,
-				token: stored.token,
-				expiresAt: stored.expiresAt,
-				...(typeof stored.issuedAt === "string" ? { issuedAt: stored.issuedAt } : {}),
-			};
+			const st = await fs.stat(file);
+			stamp = `${st.ino}:${st.size}:${st.mtimeMs}`;
 		} catch {
+			this.#cache.delete(kind);
 			return null;
 		}
+		const hit = this.#cache.get(kind);
+		if (!opts.fresh && hit?.stamp === stamp) return hit.credential && { ...hit.credential };
+		const credential = await readCredential(file);
+		this.#cache.set(kind, { stamp, credential });
+		return credential && { ...credential };
 	}
 
 	/** A usable, unexpired token of this kind is on disk. */
@@ -382,7 +448,7 @@ export class TokenStore extends EventEmitter<{ log: [string] }> {
 	 */
 	async replace(loc: T3Location, origin: string, kind: CredentialKind, rejected: string): Promise<string> {
 		this.#gate(kind);
-		const stored = await this.load(kind);
+		const stored = await this.load(kind, { fresh: true });
 		if (stored && stored.token !== rejected && !isExpired(stored, this.#now())) return stored.token;
 		return (await this.mint(loc, origin, kind)).token;
 	}
@@ -501,11 +567,11 @@ export class TokenStore extends EventEmitter<{ log: [string] }> {
 	async discard(loc: T3Location, kind: CredentialKind): Promise<boolean> {
 		const stored = await this.load(kind);
 		if (!stored) {
-			await fs.rm(this.file(kind), { force: true });
+			await this.#remove(kind);
 			return false;
 		}
 		await this.#addPending([{ sessionId: stored.sessionId, kind, expiresAt: stored.expiresAt }]);
-		await fs.rm(this.file(kind), { force: true });
+		await this.#remove(kind);
 		await this.#revoke(loc, stored.sessionId);
 		return true;
 	}
@@ -518,7 +584,7 @@ export class TokenStore extends EventEmitter<{ log: [string] }> {
 		);
 		// Track them first: once the files are gone, this list is the only record.
 		await this.#addPending(stored.map(({ kind, cred }) => ({ sessionId: cred.sessionId, kind, expiresAt: cred.expiresAt })));
-		await Promise.all(CREDENTIAL_KINDS.map((kind) => fs.rm(this.file(kind), { force: true })));
+		await Promise.all(CREDENTIAL_KINDS.map((kind) => this.#remove(kind)));
 		const { revoked, failed, detail } = await this.retryRevokes(loc);
 		return { ok: failed === 0, revoked, failed, ...(detail ? { detail } : {}) };
 	}
@@ -595,7 +661,15 @@ export class TokenStore extends EventEmitter<{ log: [string] }> {
 	}
 
 	async #save(kind: CredentialKind, credential: StoredCredential): Promise<void> {
+		this.#cache.delete(kind);
 		await writePrivate(this.file(kind), JSON.stringify(credential), this.dir);
+		this.#cache.delete(kind);
+	}
+
+	async #remove(kind: CredentialKind): Promise<void> {
+		this.#cache.delete(kind);
+		await fs.rm(this.file(kind), { force: true });
+		this.#cache.delete(kind);
 	}
 
 	#addPending(entries: Omit<PendingRevoke, "addedAt">[]): Promise<void> {
@@ -623,6 +697,23 @@ export class TokenStore extends EventEmitter<{ log: [string] }> {
 		});
 		this.#pendingLock = next.catch(() => undefined);
 		return next;
+	}
+}
+
+async function readCredential(file: string): Promise<StoredCredential | null> {
+	try {
+		const stored = JSON.parse(await fs.readFile(file, "utf8")) as Partial<StoredCredential>;
+		if (typeof stored.token !== "string" || !stored.token) return null;
+		if (typeof stored.sessionId !== "string" || typeof stored.expiresAt !== "string") return null;
+		return {
+			origin: typeof stored.origin === "string" ? stored.origin : "",
+			sessionId: stored.sessionId,
+			token: stored.token,
+			expiresAt: stored.expiresAt,
+			...(typeof stored.issuedAt === "string" ? { issuedAt: stored.issuedAt } : {}),
+		};
+	} catch {
+		return null;
 	}
 }
 

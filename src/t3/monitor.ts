@@ -21,19 +21,20 @@ import { EventEmitter } from "node:events";
 
 import { ACTIVE_STATUSES, ackKeyOf, buildCards, isActive, isHeld, isWorking, rootOf, seenAfterRun, type ThreadCard, type ThreadSummary } from "../model.ts";
 import {
+	defaultOrigins,
 	defaultTokens,
 	locate,
-	readServerOrigin,
 	SignedOutError,
 	T3Error,
 	type ConnectionReason,
+	type ServerOrigins,
 	type SignOutResult,
 	type T3Location,
 	type TokenStore,
 } from "./auth.ts";
 import type { ContextUsage, WatchTarget } from "./context-watcher.ts";
 import { discoverHome } from "./app.ts";
-import { AuthRejectedError, McpClient, ToolError, UnreachableError } from "./mcp.ts";
+import { AuthRejectedError, HttpError, McpClient, ToolError, UnreachableError } from "./mcp.ts";
 import { RemoteEnvironments } from "./remotes.ts";
 import { holdingTasks, waitingLabel, waitsOnUser, type PendingTask, type ShellView } from "./shell-stream.ts";
 
@@ -107,6 +108,8 @@ export interface ContextSource {
 
 export interface MonitorOptions {
 	tokens?: TokenStore;
+	/** Where T3's server listens, per home (kept in memory while its pid lives). */
+	origins?: ServerOrigins;
 	/** Replaces the MCP client (tests): answers `t3_thread_list` / `t3_project_list`. */
 	call?: (name: string, args: Record<string, unknown>) => Promise<unknown>;
 	now?: () => number;
@@ -150,6 +153,7 @@ export const SEEN_TTL_MS = 24 * 3600_000;
 
 export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }> {
 	readonly #tokens: TokenStore;
+	readonly #origins: ServerOrigins;
 	readonly #transport: MonitorOptions["call"];
 	readonly #now: () => number;
 	#settings: MonitorSettings = { ...DEFAULT_SETTINGS };
@@ -216,6 +220,7 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 	constructor(opts: MonitorOptions = {}) {
 		super();
 		this.#tokens = opts.tokens ?? defaultTokens;
+		this.#origins = opts.origins ?? defaultOrigins;
 		this.#transport = opts.call;
 		this.#now = opts.now ?? Date.now;
 		this.#discover = opts.discoverHome ?? (opts.call ? undefined : (base) => discoverHome(base));
@@ -580,15 +585,21 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 	async #call<T>(name: string, args: Record<string, unknown>): Promise<T> {
 		if (this.#transport) return (await this.#transport(name, args)) as T;
 		const loc = this.#location;
-		const origin = await readServerOrigin(loc);
+		const origin = await this.#origins.get(loc);
 		// Any loopback origin may use the stored token; only a 401/403 re-mints (after re-reading the file).
-		return this.#tokens.withToken(
-			loc,
-			origin,
-			"mcp",
-			(token) => this.#clientFor(origin, token).callTool<T>(name, args),
-			(error) => error instanceof AuthRejectedError,
-		);
+		try {
+			return await this.#tokens.withToken(
+				loc,
+				origin,
+				"mcp",
+				(token) => this.#clientFor(origin, token).callTool<T>(name, args),
+				(error) => error instanceof AuthRejectedError,
+			);
+		} catch (error) {
+			// Not there (any more): read server-runtime.json again on the next call.
+			if (error instanceof UnreachableError || error instanceof HttpError) this.#origins.forget(loc);
+			throw error;
+		}
 	}
 
 	async #list(args: Record<string, unknown>): Promise<ThreadListResult> {

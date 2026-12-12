@@ -16,6 +16,7 @@ import {
 	loopbackOrigin,
 	needsRenewal,
 	readServerOrigin,
+	ServerOrigins,
 	SignedOutError,
 	T3Error,
 	TokenStore,
@@ -351,6 +352,84 @@ test("replace(): reloads the file before minting", async () => {
 	assert.equal(issueArgs(cli).length, 1);
 	// The file still holds the rejected token: mint.
 	assert.equal(await tokens.replace(loc, "http://127.0.0.1:1", "rpc", "token-1"), "token-2");
+});
+
+test("credentials: an unchanged file is read once; one another copy of the plugin rewrote is read again", async (t) => {
+	const { tokens, loc } = await store();
+	await tokens.mint(loc, "http://127.0.0.1:1", "rpc");
+	const readFile = t.mock.method(fs, "readFile");
+	const reads = () => readFile.mock.calls.filter((c) => String(c.arguments[0]) === tokens.file("rpc")).length;
+	for (let i = 0; i < 3; i++) assert.equal(await tokens.token(loc, "http://127.0.0.1:1", "rpc"), "token-1");
+	assert.equal(reads(), 1, "parsed once, then served from memory");
+	// Another copy of the plugin renews: an atomic write, like TokenStore's own.
+	const tmpFile = `${tokens.file("rpc")}.other`;
+	await fs.writeFile(tmpFile, JSON.stringify(cred(Date.now(), 30 * DAY, { sessionId: "theirs", token: "their-token" })));
+	await fs.rename(tmpFile, tokens.file("rpc"));
+	assert.equal(await tokens.token(loc, "http://127.0.0.1:1", "rpc"), "their-token");
+	assert.equal(reads(), 2);
+	// Discarded: gone from memory too.
+	await tokens.discard(loc, "rpc");
+	assert.equal(await tokens.load("rpc"), null);
+});
+
+test("server origin: kept while the pid that wrote it lives, read again once it exits or is forgotten", async () => {
+	let reads = 0;
+	let port = 3773;
+	const alive = new Set([4242]);
+	const origins = new ServerOrigins({ read: async () => (reads++, { origin: `http://127.0.0.1:${port}`, pid: 4242 }), alive: (pid) => alive.has(pid) });
+	const loc: T3Location = { home: "/Users/me/.t3", cli: "/Users/me/.t3/bin/t3", custom: false };
+	for (let i = 0; i < 3; i++) assert.equal(await origins.get(loc), "http://127.0.0.1:3773");
+	assert.equal(reads, 1);
+	// T3 restarted on another port: the old pid is gone.
+	alive.delete(4242);
+	port = 3774;
+	assert.equal(await origins.get(loc), "http://127.0.0.1:3774");
+	alive.add(4242);
+	port = 3775;
+	origins.forget(loc);
+	assert.equal(await origins.get(loc), "http://127.0.0.1:3775");
+	assert.equal(reads, 3);
+	await rejectsWith(origins.get({ ...loc, home: "relative/.t3" }), (e) => reasonOf(e) === "not-installed");
+});
+
+test("monitor: MCP polls read no file while T3 runs; when its port stops answering the runtime file is read again", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+	const home = await t3Home({ origin: "http://127.0.0.1:3773", pid: process.pid });
+	const { tokens } = await store();
+	await tokens.mint(home, "http://127.0.0.1:3773", "mcp");
+	const ports: string[] = [];
+	let down = "";
+	t.mock.method(globalThis, "fetch", async (input: string | URL, init?: RequestInit) => {
+		const url = new URL(String(input));
+		ports.push(url.port);
+		if (url.port === down) throw new TypeError("fetch failed");
+		if (init?.method === "DELETE") return new Response(null, { status: 200 });
+		const body = JSON.parse(String(init?.body)) as { id?: number; method: string };
+		if (body.id === undefined) return new Response(null, { status: 202 });
+		const result = { structuredContent: { threads: [], projects: [], nextCursor: null } };
+		return Response.json({ jsonrpc: "2.0", id: body.id, result }, { headers: { "mcp-session-id": "s" } });
+	});
+	const m = new Monitor({ tokens, origins: new ServerOrigins() });
+	monitors.push(m);
+	m.configure({ t3Home: home.home });
+	m.start();
+	await m.refresh();
+	assert.equal(m.snapshot.connection.kind, "ok");
+	const readFile = t.mock.method(fs, "readFile");
+	await m.refresh();
+	assert.ok(ports.length > 2);
+	assert.deepEqual(readFile.mock.calls.map((c) => path.basename(String(c.arguments[0]))), [], "neither server-runtime.json nor credential.json re-read");
+
+	// T3 moved to another port (same pid): the old one fails once, then the file is read again.
+	await fs.writeFile(path.join(home.home, "userdata", "server-runtime.json"), JSON.stringify({ origin: "http://127.0.0.1:3774", pid: process.pid }));
+	down = "3773";
+	await m.refresh();
+	assert.notEqual(m.snapshot.connection.kind, "ok");
+	ports.length = 0;
+	await m.refresh();
+	assert.equal(m.snapshot.connection.kind, "ok");
+	assert.ok(ports.length > 0 && ports.every((p) => p === "3774"), `polled ${ports.join()}`);
+	m.stop();
 });
 
 test("withToken(): retries once with a new token; a rejected fresh token is sign-in-failed", async () => {

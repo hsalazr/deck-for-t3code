@@ -141,6 +141,8 @@ export function connectionText(connection: Connection): string {
 	switch (connection.reason) {
 		case "not-installed":
 			return "Install T3 Code";
+		case "bad-home":
+			return "Check T3 home";
 		case "not-running":
 			return "Open T3 Code";
 		case "cli-missing":

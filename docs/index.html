@@ -47,7 +47,7 @@
 
 <main id="main">
   <div class="hero wrap" id="top">
-    <a class="pill pill-new" href="#looks"><span class="soon">New</span> A Glance look for every key, plus Machine and Updates keys</a>
+    <a class="pill pill-new" href="#looks"><span class="soon">New</span> A Glance look for Thread, Overview, Machine, Updates and Scheduled keys</a>
     <h1>Your agents, <em>on a key.</em></h1>
     <p class="sub">Every <a class="t3-link" href="https://t3.codes" rel="noopener">T3 Code</a> thread on your Stream Deck. See who's working, who needs you, who's done.</p>
     <div class="cta">
@@ -114,7 +114,7 @@
               <li><strong>Pull request and goal marks:</strong> <span>a small disc in the footer shows the thread's open pull request (failing checks, a conflict, checks running, approved…), and a rounded square shows its goal, with the share of its token budget used. Static: they never make a key flash. Hold <em>Open</em> on the Thread Actions page to open the pull request in your browser.</span></li>
               <li><strong>+N and +N more:</strong> <span>threads that don't fit on this deck's Thread keys.</span></li>
               <li><strong>Highlights:</strong> <span>done and failed clear when you open the thread, from the key or from T3 Code. Having it open while the run finishes doesn't count.</span></li>
-              <li><strong>When T3 Code isn't reachable:</strong> <span>the first Thread key says why (<em>Install T3 Code</em>, <em>Open T3 Code</em>, <em>T3 CLI missing</em>, <em>Sign-in failed</em>, <em>Signed out</em> or <em>T3 error</em>) and the rest go blank rather than show stale state.</span></li>
+              <li><strong>When T3 Code isn't reachable:</strong> <span>the first Thread key says why (<em>Install T3 Code</em>, <em>Check T3 home</em>, <em>Open T3 Code</em>, <em>T3 CLI missing</em>, <em>Sign-in failed</em>, <em>Signed out</em> or <em>T3 error</em>) and the rest go blank rather than show stale state.</span></li>
             </ul>
           </div>
         </details>
@@ -127,7 +127,7 @@
       <div class="section-head">
         <p class="eyebrow">New · Two looks</p>
         <h2 id="looks-h">Read it from across your desk.</h2>
-        <p>Every key comes in two looks. <strong>Detailed</strong> packs in the title, project, context and status. <strong>Glance</strong> keeps only what you can read from across your desk: the title in large type, with colour and motion telling you the state. Pick it under <strong>Thread keys</strong> in the settings; Machine and Updates keys have their own Style.</p>
+        <p>Thread, Overview, Machine, Updates and Scheduled keys come in two looks (the Usage key has Bar and Ring instead). <strong>Detailed</strong> packs in the title, project, context and status. <strong>Glance</strong> keeps only what you can read from across your desk: the title in large type, with colour and motion telling you the state. Pick it under <strong>Thread keys</strong> in the settings; Machine, Updates and Scheduled keys have their own Style or Look.</p>
       </div>
       <div class="styles">
         <input type="radio" name="looks" id="lk-glance" class="visually-hidden" checked>
@@ -167,7 +167,7 @@
             <ul class="checks">
               <li><strong>Colour and motion:</strong> <span>amber blinks when a thread needs you, red blinks when it failed, solid green when it's done, a blue stroke runs round the border while it works, a white one while only background work (CI, a subagent) is left, and a dashed border when a usage limit paused it.</span></li>
               <li><strong>Title:</strong> <span>26 px, up to four lines; a long one ends in "…". No icons, numbers, project name or context bar.</span></li>
-              <li><strong>Overview:</strong> <span>how many threads are in the most urgent state, big (failed first, then needs you, done, working, waiting), then "/" and how many threads there are in all, smaller. What it counts sits on top.</span></li>
+              <li><strong>Overview:</strong> <span>how many threads are in the most urgent state, big (failed first, then needs you, done, working, waiting), then "/" and how many threads there are in all, smaller. What it counts sits beneath the number.</span></li>
               <li><strong>Machine and Updates:</strong> <span>a ring the size of the Usage ring with the number in the middle, or a disc with a check or a count. <a href="#machine">See them</a>.</span></li>
             </ul>
           </div>
@@ -181,7 +181,7 @@
       <div class="section-head">
         <p class="eyebrow">Thread Actions</p>
         <h2 id="actions-h">Steer any thread.</h2>
-        <p>Hold a thread key and let go. That thread gets its own page: quick messages, compact, snooze, settle, stop.</p>
+        <p>Hold a thread key and let go. That thread gets its own page: quick messages, compact, snooze, settle, stop. (Decks without bundled pages, such as the Stream Deck +, just clear the highlight.)</p>
       </div>
       <div class="carousel" role="region" aria-roledescription="carousel" aria-label="The Thread Actions page on each Stream Deck">
         <ul class="slides" id="slides-list" tabindex="0" aria-label="Slides: scroll sideways, or use the arrow keys">
@@ -254,7 +254,7 @@
               <li><strong>Quick messages:</strong> <span>your own lines, sent as if you'd typed them. Write <code>Label | full text</code> for a short label on the key.</span></li>
               <li><strong>Compact:</strong> <span>sends <code>/compact</code>.</span></li>
               <li><strong>Snooze:</strong> <span>for an hour or until 9:00 tomorrow. The thread leaves your keys, so you land back on the T3 Threads page.</span></li>
-              <li><strong>Opt-in:</strong> <span>off until you tick <strong>Enable thread actions</strong>, which mints a separate token. <a href="#how">More on tokens</a>.</span></li>
+              <li><strong>Opt-in:</strong> <span>off until you tick <strong>Enable thread actions and scheduled runs</strong>, which mints a separate token. <a href="#how">More on tokens</a>.</span></li>
             </ul>
           </div>
         </details>
@@ -448,7 +448,7 @@
           <div class="d-body">
             <ul class="checks">
               <li>A live stream from T3 Code pushes changes. The thread list is re-read when something changes (no more often than your "Refresh every" setting, 2 seconds by default) and every 30 seconds to be sure.</li>
-              <li>Usage limits: every 5 minutes, and only while a Usage key is on your deck.</li>
+              <li>Usage limits: every 5 minutes (backing off to 20 while T3 Code reports nothing new), and only while a Usage key is on your deck.</li>
               <li>Scheduled tasks: one stream from T3 Code, open only while a Scheduled key is on your deck. Nothing is polled.</li>
               <li>Context size: only for threads on a key, when they first appear, when a run ends, and at most every 2 minutes while one works.</li>
             </ul>
@@ -481,7 +481,7 @@
           <!-- MARKETPLACE_URL: replace when listed -->
           <p>Marketplace listing: <span class="soon">Coming soon</span>. Until then, double-click the <code>.streamDeckPlugin</code> from <a href="https://github.com/hsalazr/deck-for-t3code/releases">GitHub Releases</a>.</p></div></li>
         <li><div><h3>Add keys to your deck</h3><p>An <strong>Overview</strong> key, a few <strong>Thread</strong> keys, optionally a <strong>Usage</strong> key.</p></div></li>
-        <li><div><h3>Unlock Thread Actions (optional)</h3><p>Tick <strong>Enable thread actions</strong> in a key's settings.</p></div></li>
+        <li><div><h3>Unlock Thread Actions (optional)</h3><p>Tick <strong>Enable thread actions and scheduled runs</strong> in a key's settings.</p></div></li>
       </ol>
       <div class="disclosures">
         <details>
@@ -506,7 +506,7 @@ npx streamdeck link *.sdPlugin</code></pre>
       </div>
       <div class="disclosures faq">
         <details><summary><span class="s-text"><span class="s-title">Windows or Linux?</span></span></summary><div class="d-body"><p>Not yet. macOS 13 or later only.</p></div></details>
-        <details><summary><span class="s-text"><span class="s-title">Do I need T3 Code?</span></span></summary><div class="d-body"><p>Yes. The plugin is a window onto it and does nothing without it. <a href="https://t3.codes" rel="noopener">Get T3 Code</a>.</p></div></details>
+        <details><summary><span class="s-text"><span class="s-title">Do I need T3 Code?</span></span></summary><div class="d-body"><p>Yes. The plugin is a window onto it, so the thread keys need it running. Machine keys read your Mac directly and keep working while T3 Code is closed. <a href="https://t3.codes" rel="noopener">Get T3 Code</a>.</p></div></details>
         <details><summary><span class="s-text"><span class="s-title">Which Stream Decks work?</span></span></summary><div class="d-body"><p>Any deck with keys. Full pages are bundled for the XL, the 15-key Stream Deck, the Neo and the Mini; other models get the keys only (see the table under Thread Actions). Dials and touch strips aren't used.</p></div></details>
         <details><summary><span class="s-text"><span class="s-title">What does it see, and can it change anything?</span></span></summary><div class="d-body"><p>It reads thread titles, project names, run status, background task names, context size and usage limits from T3 Code, to draw the keys, and keeps them in memory only. Nothing leaves your Mac.</p><p>It can only change threads if you turn on <strong>Enable thread actions</strong>. Until then every token is read-only. To remove access, see Revoking access under <a href="#how">How it works</a>.</p></div></details>
         <details><summary><span class="s-text"><span class="s-title">Can a key start dictation?</span></span></summary><div class="d-body"><p>Yes, with the opt-in <strong>Dictate</strong> key. It brings T3 Code forward and presses T3 Code's own dictation shortcut there, tap or hold, so T3 Code's Voice settings decide the rest. It is off until you tick <strong>Enable the Dictate key</strong>, presses only that one shortcut and only while T3 Code is in front, and needs Stream Deck allowed under Privacy &amp; Security → Accessibility. <a href="https://github.com/hsalazr/deck-for-t3code#dictate" rel="noopener">Details</a>.</p></div></details>

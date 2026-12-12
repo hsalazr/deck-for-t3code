@@ -23,7 +23,7 @@ import { APP_DIRS, bundleIdOverride, t3AppInstalled } from "./app.ts";
 export { t3AppInstalled };
 
 /** Why the plugin can't reach T3, so keys can say what to do about it. */
-export type ConnectionReason = "not-installed" | "not-running" | "cli-missing" | "sign-in-failed" | "signed-out" | "server-error";
+export type ConnectionReason = "not-installed" | "bad-home" | "not-running" | "cli-missing" | "sign-in-failed" | "signed-out" | "server-error";
 
 /** A failure with a reason the keys and the property inspector can explain. */
 export class T3Error extends Error {
@@ -37,7 +37,7 @@ export class T3Error extends Error {
 
 	/** Nothing is wrong, the plugin just isn't connected: T3 isn't there, or the user signed out. */
 	get offline(): boolean {
-		return this.reason === "not-installed" || this.reason === "not-running" || this.reason === "signed-out";
+		return this.reason === "not-installed" || this.reason === "bad-home" || this.reason === "not-running" || this.reason === "signed-out";
 	}
 }
 
@@ -82,7 +82,7 @@ export function locate(overrides: { t3Home?: string; t3AppBundleId?: string } = 
 /** T3 home must be an absolute path once `~` is expanded. */
 export function checkHome(loc: T3Location): void {
 	if (!path.isAbsolute(loc.home)) {
-		throw new T3Error("not-installed", `T3 home "${loc.home}" must be an absolute path (or start with ~/). Fix it in the key settings.`);
+		throw new T3Error("bad-home", `T3 home "${loc.home}" must be an absolute path (or start with ~/). Fix it in the key settings.`);
 	}
 }
 
@@ -135,7 +135,7 @@ export async function readServerOrigin(loc: T3Location, deps: { appInstalled?: (
 		}
 		const installed = await (deps.appInstalled ?? (() => t3AppInstalled(APP_DIRS, { override: loc.appBundleId })))();
 		if (!(await exists(loc.home))) {
-			if (loc.custom) throw new T3Error("not-installed", `T3 home ${loc.home} does not exist. Check T3 home in the key settings.`);
+			if (loc.custom) throw new T3Error("bad-home", `T3 home ${loc.home} does not exist. Check T3 home in the key settings.`);
 			if (!installed) throw new T3Error("not-installed", "T3 Code isn't installed (no T3 Code app in /Applications or ~/Applications, and no ~/.t3).");
 			throw new T3Error(
 				"not-running", 

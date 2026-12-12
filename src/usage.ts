@@ -173,17 +173,24 @@ export interface EmptyState {
 	text: string;
 }
 
+function emptyReason(owner: UsageProvider): EmptyState {
+	const name = owner.displayName;
+	if (owner.unavailable?.reason === "needsAccess") return { name, text: "Grant access in T3" };
+	if (owner.unavailable?.reason === "unsupported") return { name, text: "No plan limits" };
+	if (owner.unavailable?.reason === "probeFailed") return { name, text: "Couldn't read limits" };
+	return { name, text: "No limits reported" };
+}
+
 export function emptyState(providers: readonly UsageProvider[], hubs: readonly HubStatus[], key: string | undefined): EmptyState | undefined {
-	if (!key) return undefined;
+	if (!key) {
+		// A fresh key with nothing to show: say why the first provider has no limits, if T3 told us (needsAccess first).
+		if (providers.some((p) => p.windows.length > 0)) return undefined;
+		const first = providers.find((p) => p.unavailable?.reason === "needsAccess") ?? providers.find((p) => p.unavailable);
+		return first ? emptyReason(first) : undefined;
+	}
 	// Longest instance id wins; ids never contain ":" except hub ones, which end in a fixed three parts.
 	const owner = providers.filter((p) => key.startsWith(`${p.instanceId}:`)).sort((a, b) => b.instanceId.length - a.instanceId.length)[0];
-	if (owner) {
-		if (owner.windows.length > 0) return { name: owner.displayName, text: "Limit not reported" };
-		if (owner.unavailable?.reason === "needsAccess") return { name: owner.displayName, text: "Grant access in T3" };
-		if (owner.unavailable?.reason === "unsupported") return { name: owner.displayName, text: "No plan limits" };
-		if (owner.unavailable?.reason === "probeFailed") return { name: owner.displayName, text: "Couldn't read limits" };
-		return { name: owner.displayName, text: "No limits reported" };
-	}
+	if (owner) return owner.windows.length > 0 ? { name: owner.displayName, text: "Limit not reported" } : emptyReason(owner);
 	// A hub that failed has no accounts, so the key's account is gone with it.
 	const hub = hubs.find((h) => h.error && key.startsWith(`~hub:${encodeURIComponent(h.id)}:`));
 	return hub ? { name: hub.label, text: "Hub unavailable" } : undefined;
@@ -249,11 +256,21 @@ export function resolveDriver(metric: Pick<UsageMetric, "provider" | "driver" | 
  * Hub accounts with a plan keep the plan so Plus and Pro stay distinct ("CDX PLUS", "CDX PRO").
  */
 export function providerCode(metric: Pick<UsageMetric, "provider" | "driver" | "hub">): string {
+	const { code, plan } = providerCodeParts(metric);
+	return plan ? `${code} ${plan}` : code;
+}
+
+/** `providerCode` split into the code and the upper-cased plan, so a title can shorten the plan alone. */
+export function providerCodeParts(metric: Pick<UsageMetric, "provider" | "driver" | "hub">): { code: string; plan?: string } {
 	const driver = resolveDriver(metric);
 	const code = driver ? DRIVER_CODES[driver] : undefined;
-	if (metric.hub?.plan && code) return `${code} ${metric.hub.plan.toUpperCase()}`;
-	if (code) return code;
-	const clean = metric.provider.replace(/[^A-Za-z0-9 ]+/g, " ").trim();
+	if (metric.hub?.plan && code) return { code, plan: metric.hub.plan.toUpperCase() };
+	if (code) return { code };
+	return { code: fallbackCode(metric.provider) };
+}
+
+function fallbackCode(provider: string): string {
+	const clean = provider.replace(/[^A-Za-z0-9 ]+/g, " ").trim();
 	const words = clean.split(/\s+/).filter(Boolean);
 	if (words.length === 0) return "USE";
 	if (words.length === 1) return words[0]!.slice(0, 4).toUpperCase();

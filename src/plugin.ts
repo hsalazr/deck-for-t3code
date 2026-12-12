@@ -71,7 +71,7 @@ monitor.on("change", (snapshot) => {
 usage.on("change", () => {
 	// Keep an open Usage key property inspector's Limit picker current when usage refreshes.
 	streamDeck.ui
-		.sendToPropertyInspector({ type: "metrics", metrics: deck.usageMetrics(), defaultKey: deck.usageDefaultKey() ?? null })
+		.sendToPropertyInspector({ type: "metrics", metrics: deck.usageMetrics(), defaultKey: deck.usageDefaultKey() ?? null, needsAccess: deck.usageNeedsAccess() })
 		.catch(() => {});
 });
 

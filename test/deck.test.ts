@@ -410,6 +410,20 @@ test("stop: dimmed with nothing running, hold to interrupt when a run is active"
 	assert.deepEqual(commands.sent, ["stop:t1:run-9"]);
 });
 
+test("stop: a hold that started on one run never interrupts the next run that begins before it completes", async () => {
+	await focusedPage();
+	deck.actionsEnabled = true;
+	const stop = add("action", fakeAction("stop", 7, 3), { action: "stop" });
+	monitor.setCards([card("t1", { state: "working", activeRunId: "run-9" })]);
+	deck.keyDown(stop.id);
+	monitor.setCards([card("t1", { state: "working", activeRunId: "run-10" })]);
+	mock.timers.tick(CONFIRM_HOLD_MS + 100);
+	await flush();
+	await deck.keyUp(stop.id);
+	assert.deepEqual(commands.sent, [], "the run pressed on ended; the new one is left running");
+	assert.deepEqual(stop.events, ["alert"]);
+});
+
 test("overview: tap opens the Threads page and dismisses nothing; hold 0.8 s clears all; letting go early cancels", async () => {
 	const ov = add("overview", fakeAction("ov", 0));
 	monitor.setCards([card("t1", { state: "done" })]);

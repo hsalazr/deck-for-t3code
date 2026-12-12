@@ -8,7 +8,7 @@
  */
 import { isOpenPullRequest, isWorking, safeWebUrl, type CardState, type GoalSummary, type PullRequestStatus, type PullRequestSummary, type ThreadCard } from "./model.ts";
 import { coreLayout, cpuLevel, diskLevel, diskTitle, formatBytes, formatLoadShort, mainCluster, memoryLevel, usedPercent, type CpuStats, type DiskStats, type Level, type MachineSnapshot, type MachineStat, type MemoryStats } from "./machine.ts";
-import { formatDuration, providerBrandColor, providerCode, type EmptyState, type Pace, type UsageMetric } from "./usage.ts";
+import { formatDuration, providerBrandColor, providerCode, providerCodeParts, type EmptyState, type Pace, type UsageMetric } from "./usage.ts";
 import { displayVersion, pendingUpdates, type UpdatesSnapshot } from "./updates.ts";
 import { agoText, countdownText, nextAgoChange, nextCountdownChange, scheduleText, type ScheduledTask, type TaskPick } from "./scheduled.ts";
 import type { Connection } from "./t3/monitor.ts";
@@ -1113,6 +1113,13 @@ function shortenPeriod(part: string): string {
 	return s;
 }
 
+const WORD_ABBREVIATIONS: Record<string, string> = { ENTERPRISE: "ENT", STANDARD: "STD", PREMIUM: "PREM", BUSINESS: "BIZ" };
+
+const abbreviateWords = (s: string): string => s.replace(/[A-Z]+/g, (w) => WORD_ABBREVIATIONS[w] ?? w);
+
+/** "ENTERPRISE" → "ENT"; other long plan words keep their first four letters. */
+const shortenPlan = (plan: string): string => plan.replace(/[A-Z0-9]+/g, (w) => WORD_ABBREVIATIONS[w] ?? w.slice(0, 4));
+
 /**
  * Short header for a Usage key: `<CODE> <LABEL>`, e.g. `CC WEEKLY`,
  * `AGY GEMINI 5H`. Drops a duplicated provider prefix, removes filler words
@@ -1136,16 +1143,23 @@ export function usageTitle(metric: UsageMetric, maxPx = 120): string {
 	const joined = `${code} ${parts.join(" ")}`.toUpperCase();
 	if (fitsTitle(joined, maxPx)) return joined;
 
-	const last = parts.at(-1)?.toUpperCase() ?? "";
-	if (parts.length >= 2 && /^(5H|WK|MO|1D|\d+[HDW])$/.test(last)) {
-		const head = parts.slice(0, -1).join(" ").toUpperCase();
-		const prefix = `${code} `;
+	// Still too long: keep the provider code and the period (5H / WK) whole, shorten the plan first, then the model group.
+	const { code: base, plan } = providerCodeParts(metric);
+	const short = plan ? `${base} ${shortenPlan(plan)}` : base;
+	const abbreviated = parts.map((p) => abbreviateWords(p.toUpperCase()));
+	const retried = `${short} ${abbreviated.join(" ")}`;
+	if (fitsTitle(retried, maxPx)) return retried;
+
+	const last = abbreviated.at(-1) ?? "";
+	if (abbreviated.length >= 2 && /^(5H|WK|MO|1D|\d+[HDW])$/.test(last)) {
+		const head = abbreviated.slice(0, -1).join(" ");
+		const prefix = `${short} `;
 		const suffix = ` ${last}`;
 		const room = titleUnits(maxPx) - textWidth(prefix) - textWidth(suffix);
-		if (room >= 3) {
-			const cut = truncate(head, room).replace(/[/·\- ]+…$/, "…");
-			return `${prefix}${cut}${suffix}`;
-		}
+		const cut = room >= 3 ? truncate(head, room).replace(/[/·\- ]+…$/, "…") : "";
+		if (cut.length >= 3 || cut === head) return `${prefix}${cut}${suffix}`;
+		// No room for even a clipped model group: the code, plan and period still say which window this is.
+		if (fitsTitle(`${short}${suffix}`, maxPx)) return `${short}${suffix}`;
 	}
 	return fit(joined, maxPx, 14, 0.3);
 }

@@ -783,7 +783,7 @@ export class Deck {
 		const snapshot = this.#monitor.snapshot;
 		// Stale state must not keep flashing or spinning while T3 is unreachable.
 		const animation: AnimationMode = this.#online ? this.#animation : "off";
-		const attention = snapshot.visible.some((c) => c.state === "input" || c.state === "failed");
+		const attention = snapshot.visible.some((c) => !c.linkLost && (c.state === "input" || c.state === "failed"));
 		for (const entry of this.#keys.values()) {
 			if (only && !only(entry, now)) continue;
 			const { markup, next } = this.#frame(entry, snapshot, animation, attention, now);
@@ -994,8 +994,9 @@ function earliest(...times: (number | undefined)[]): number | undefined {
 function countStates(snapshot: Snapshot) {
 	const counts = { input: 0, failed: 0, done: 0, working: 0, background: 0, idle: 0 };
 	for (const card of snapshot.visible) {
-		counts[card.state === "paused" ? "idle" : card.state]++;
-		if (isBackgroundOnly(card)) counts.background++;
+		// A thread on a machine that stopped answering is no news: its state may be stale, so it counts as idle.
+		counts[card.state === "paused" || card.linkLost ? "idle" : card.state]++;
+		if (!card.linkLost && isBackgroundOnly(card)) counts.background++;
 	}
 	return counts;
 }

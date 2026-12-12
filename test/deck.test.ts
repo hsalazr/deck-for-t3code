@@ -424,6 +424,16 @@ test("stop: a hold that started on one run never interrupts the next run that be
 	assert.deepEqual(stop.events, ["alert"]);
 });
 
+test("overview and Back don't count a thread on a machine that stopped answering as needing you or working", async () => {
+	const ov = add("overview", fakeAction("ov", 0));
+	monitor.setCards([card("t1", { state: "idle" }), card("t2", { state: "idle" })]);
+	const idle = ov.last();
+	monitor.setCards([card("t1", { state: "input", environmentId: "env-linux" }), card("t2", { state: "idle" })]);
+	assert.notEqual(ov.last(), idle, "a live thread that needs you shows");
+	monitor.setCards([card("t1", { state: "input", environmentId: "env-linux", linkLost: true }), card("t2", { state: "working", environmentId: "env-linux", linkLost: true })]);
+	assert.equal(ov.last(), idle, "link-lost threads leave the counts alone");
+});
+
 test("overview: tap opens the Threads page and dismisses nothing; hold 0.8 s clears all; letting go early cancels", async () => {
 	const ov = add("overview", fakeAction("ov", 0));
 	monitor.setCards([card("t1", { state: "done" })]);

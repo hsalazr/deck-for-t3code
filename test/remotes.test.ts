@@ -608,3 +608,27 @@ test("linked machines' threads are never handed to the context watcher", async (
 	assert.deepEqual([...context.targets.keys()], ["local-1"]);
 	m.stop();
 });
+
+test("a thread on a machine that stopped answering is marked link-lost until the machine answers again", async () => {
+	const { m, server, setClock } = await setup();
+	const env: Env = { label: "Linux box", status: "reachable", active: [summary("r", "env-linux", { status: "running" })], recent: [] };
+	server.envs.set("env-linux", env);
+	server.local.recent = [summary("local-1")];
+	await m.refresh();
+	await m.refreshRemotes();
+	assert.equal(m.snapshot.cards.get("r")?.linkLost, undefined);
+
+	env.fail = new ToolError("The linked environment stopped answering.");
+	setClock(T0 + REMOTE_ACTIVE_MIN_MS);
+	await m.refresh();
+	await m.refreshRemotes();
+	assert.equal(m.snapshot.cards.get("r")?.linkLost, true, "kept, but marked");
+	assert.equal(m.snapshot.cards.get("local-1")?.linkLost, undefined, "this machine's threads never are");
+
+	env.fail = undefined;
+	setClock(T0 + 2 * REMOTE_ACTIVE_MIN_MS);
+	await m.refresh();
+	await m.refreshRemotes();
+	assert.equal(m.snapshot.cards.get("r")?.linkLost, undefined, "cleared when the machine answers");
+	m.stop();
+});

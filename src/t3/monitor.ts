@@ -795,6 +795,7 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 		// subagents. The status never says so. This machine's come from the shell stream; a linked machine's
 		// open questions are asked for (see `remotes.ts`).
 		const asking = this.#remotes.asking();
+		const linked = this.#remotes.environments;
 		const known = new Map(threads.map((t) => [t.threadId, t] as const));
 		for (const t of threads) {
 			const waits = t.environmentId ? asking.has(t.threadId) : waitsOnUser(shell?.extras(t.threadId)?.pendingRequest, t.relationshipToParent === "subagent");
@@ -806,6 +807,7 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 		}
 		for (const card of cards.values()) {
 			const extras = shell?.extras(card.threadId);
+			if (card.environmentId && linked.get(card.environmentId)?.failing) card.linkLost = true;
 			// What a background-only thread is waiting on.
 			if (card.background > 0) card.waitingOn = waitingLabel(pending.get(card.threadId) ?? []);
 			// Paused by a usage limit.

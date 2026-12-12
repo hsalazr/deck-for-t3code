@@ -118,7 +118,7 @@ function spins(card: ThreadCard): boolean {
  * is static. The deck re-renders only those keys, at exactly those times.
  */
 export function nextThreadFrame(card: ThreadCard | undefined, animation: AnimationMode, now: number, style: KeyStyle = "detailed"): number | undefined {
-	if (!card) return undefined;
+	if (!card || card.linkLost) return undefined;
 	let next: number | undefined;
 	const at = (t: number): void => {
 		if (next === undefined || t < next) next = t;
@@ -156,7 +156,8 @@ export function connectionText(connection: Connection): string {
 }
 
 export function renderThreadKey(input: ThreadKeyInput): string {
-	const { card, connection, animation, now } = input;
+	const { card, connection, now } = input;
+	let { animation } = input;
 	// Never show possibly stale thread state while T3 is unreachable.
 	if (connection.kind !== "ok") return input.primary === false ? renderEmpty() : renderMessage(connectionText(connection), SOFT);
 	if (!card) return renderEmpty();
@@ -166,8 +167,11 @@ export function renderThreadKey(input: ThreadKeyInput): string {
 	const state = card.state;
 	const { accent, label } = PALETTE[state];
 	// DONE is a steady solid tile; only NEEDS YOU and FAILED blink.
-	const lit = state === "done" || (animation !== "off" && flashLit(state, now));
-	const steady = animation === "off" && FLASH[state] !== undefined;
+	// A linked machine that stopped answering: the tile freezes (no spinner step, no blink) until it answers again.
+	const lost = !!card.linkLost;
+	const lit = state === "done" || (!lost && animation !== "off" && flashLit(state, now));
+	const steady = (lost || animation === "off") && FLASH[state] !== undefined;
+	if (lost) animation = "off";
 	if (input.style === "glance") return overlay(renderThreadGlance(card, lit, steady, animation, now, input.showLabel), cue);
 
 	const bg = lit ? accent : steady ? mix(accent, BG, 0.72) : BG;
@@ -223,20 +227,30 @@ export function renderThreadKey(input: ThreadKeyInput): string {
 	// sit between the two, and give way (see `placeMarks`) before the project name does.
 	const agents = card.subagentsWorking + card.background;
 	const marks = footerMarks(card, lit, accent);
-	if (backgroundOnly && card.waitingOn) {
+	const remote = !!card.environmentId;
+	if (card.linkLost) {
+		// The machine stopped answering: no chip, badge or percentage, which could be stale.
+		parts.push(linkedMachineGlyph(12, lit ? INK : SOFT), text(12 + LINKED_W + 6, 130, "Link lost", { size: 14, weight: 650, fill: lit ? INK : SOFT }));
+	} else if (backgroundOnly && card.waitingOn) {
 		// A watch on a pull request already says so in the chip: no second mark for the same one.
 		const watched = /^PR #(\d+) CI$/.exec(card.waitingOn)?.[1];
 		const chipMarks = watched !== undefined && card.pullRequest?.number === Number(watched) ? marks.filter((m) => m.kind !== "pr") : marks;
 		const chipWidth = Math.min(124, 36 + pxWidth(fit(card.waitingOn, 124 - 36, 14), 14));
 		const placed = placeMarks(chipMarks, 134, 10, chipWidth, CHIP_KEEP);
-		parts.push(waitingChip(card.waitingOn, lit, placed ? placed.left - MARK_SEP - 10 : 124));
+		// No project name on this row: a linked machine's glyph takes the right end of it.
+		const chipRoom = placed ? placed.left - MARK_SEP - 10 : 124;
+		parts.push(waitingChip(card.waitingOn, lit, remote ? Math.min(chipRoom, 124 - LINKED_W - MARK_SEP) : chipRoom));
 		if (placed) parts.push(placed.markup);
+		if (remote) parts.push(linkedMachineGlyph(134 - LINKED_W, lit ? INK : DIM));
 	} else {
 		const badgeWidth = agents > 0 ? 18 + String(agents).length * 9 + 8 : 0;
 		const percent = agents === 0 && card.context !== undefined ? `${contextPercent(card.context)}%` : "";
 		const right = agents > 0 ? SIZE - 10 - badgeWidth - 6 : percent ? 132 - pxWidth(percent, 14) - 6 : 128;
-		const placed = placeMarks(marks, agents > 0 || percent ? right : 132, 12, input.projectName ? pxWidth(sanitize(input.projectName), 14) : 0, NAME_KEEP);
-		parts.push(text(12, 130, fit(input.projectName, (placed ? placed.left - MARK_SEP : right) - 12, 14), { size: 14, weight: 550, fill: dim }));
+		// A thread on a linked machine wears a small monitor before the project name.
+		const nameX = remote ? 12 + LINKED_W + 5 : 12;
+		const placed = placeMarks(marks, agents > 0 || percent ? right : 132, nameX, input.projectName ? pxWidth(sanitize(input.projectName), 14) : 0, NAME_KEEP);
+		if (remote) parts.push(linkedMachineGlyph(12, dim));
+		parts.push(text(nameX, 130, fit(input.projectName, (placed ? placed.left - MARK_SEP : right) - nameX, 14), { size: 14, weight: 550, fill: dim }));
 		if (placed) parts.push(placed.markup);
 		if (agents > 0) parts.push(agentBadge(SIZE - 10 - badgeWidth, 114, badgeWidth, agents, lit ? INK : backgroundOnly ? BACKGROUND_ORBIT : accent, lit ? accent : BG));
 		else if (percent) parts.push(text(132, 130, percent, { size: 14, weight: 750, fill: lit ? INK : contextColor(card.context!), anchor: "end" }));
@@ -245,6 +259,17 @@ export function renderThreadKey(input: ThreadKeyInput): string {
 	parts.push(cue);
 
 	return svg(parts.join(""));
+}
+
+/** Width of the linked-machine glyph. */
+const LINKED_W = 16;
+
+/** A little monitor on a stand, drawn here: marks a thread that lives on a linked machine. */
+function linkedMachineGlyph(x: number, color: string): string {
+	return (
+		`<g id="linked-machine"><rect x="${x + 1}" y="118" width="${LINKED_W - 2}" height="10" rx="2" fill="none" stroke="${color}" stroke-width="2.2"/>` +
+		`<path d="M${x + 5} 132H${x + LINKED_W - 5}" stroke="${color}" stroke-width="2.2" stroke-linecap="round"/></g>`
+	);
 }
 
 /** States that need a glyph so they don't rely on colour alone. Working spins; paused says so in words. */

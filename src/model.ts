@@ -116,6 +116,8 @@ export interface ThreadCard {
 	createdAt: number;
 	/** The linked environment (another machine) the thread lives in; absent for this machine's threads. */
 	environmentId?: string;
+	/** Its linked machine has stopped answering: the tile is kept for a while but frozen, and not counted as news. */
+	linkLost?: boolean;
 	/** The thread's pull request, from the shell stream; absent without one or on a linked machine. */
 	pullRequest?: PullRequestSummary;
 	/** The thread's `/goal`, from the shell stream; absent without one or on a linked machine. */

@@ -168,7 +168,7 @@ export function renderThreadKey(input: ThreadKeyInput): string {
 	// DONE is a steady solid tile; only NEEDS YOU and FAILED blink.
 	const lit = state === "done" || (animation !== "off" && flashLit(state, now));
 	const steady = animation === "off" && FLASH[state] !== undefined;
-	if (input.style === "glance") return overlay(renderThreadGlance(card, lit, steady, animation, now), cue);
+	if (input.style === "glance") return overlay(renderThreadGlance(card, lit, steady, animation, now, input.showLabel), cue);
 
 	const bg = lit ? accent : steady ? mix(accent, BG, 0.72) : BG;
 	const fg = lit ? INK : WHITE;
@@ -636,8 +636,9 @@ const blinkRing = (accent: string): string => `<rect x="3" y="3" width="138" hei
  */
 const GLANCE_TITLE = { size: 26, lineHeight: 31, room: 116, lines: 4 };
 
-function glanceTitle(title: string, fill: string): string {
-	const { size, lineHeight, room, lines: max } = GLANCE_TITLE;
+function glanceTitle(title: string, fill: string, maxLines: number = GLANCE_TITLE.lines): string {
+	const { size, lineHeight, room } = GLANCE_TITLE;
+	const max = maxLines;
 	const units = room / (size * EM);
 	const words = sanitize(title)
 		.split(/\s+/)
@@ -677,7 +678,7 @@ function orbit(color: string, now: number): string {
  * green (done), a blue stroke orbiting the border (working), a white one
  * (only background work left). No icons, numbers, project or context bar.
  */
-function renderThreadGlance(card: ThreadCard, lit: boolean, steady: boolean, animation: AnimationMode, now: number): string {
+function renderThreadGlance(card: ThreadCard, lit: boolean, steady: boolean, animation: AnimationMode, now: number, showLabel?: boolean): string {
 	const state = card.state;
 	const { accent } = PALETTE[state];
 	const bg = lit ? accent : steady ? mix(accent, BG, 0.72) : BG;
@@ -686,8 +687,25 @@ function renderThreadGlance(card: ThreadCard, lit: boolean, steady: boolean, ani
 		const color = lit ? INK : state !== "working" ? accent : isBackgroundOnly(card) ? BACKGROUND_ORBIT : PALETTE.working.accent;
 		parts.push(orbit(color, animation === "off" ? 0 : now));
 	} else if ((state === "input" || state === "failed") && !lit) parts.push(blinkRing(accent));
-	parts.push(glanceTitle(card.title, lit ? INK : state === "idle" ? SOFT : WHITE));
+	// Status label: the Detailed look's glyphs in the top-right corner, so the state doesn't rest on colour alone.
+	// The corner costs the title its fourth line.
+	if (showLabel) parts.push(glanceCornerMark(card, lit, animation === "off" ? 0 : now));
+	parts.push(glanceTitle(card.title, lit ? INK : state === "idle" ? SOFT : WHITE, showLabel ? GLANCE_TITLE.lines - 1 : undefined));
 	return svg(parts.join(""));
+}
+
+/**
+ * The Glance corner mark (about 23 px across, where the Detailed look's spinner sits): "!" / "✕" / "✓" as in the
+ * Detailed look; for work still running a quarter-arc ring (the agent), or a dashed ring when only background work is left.
+ */
+function glanceCornerMark(card: ThreadCard, lit: boolean, now: number): string {
+	const { state } = card;
+	if (hasGlyph(state)) return stateGlyph(state, SPIN.cx, SPIN.cy, 11.5, lit, PALETTE[state].accent);
+	if (!spins(card)) return "";
+	if (isBackgroundOnly(card)) {
+		return `<circle id="mark-background" cx="${SPIN.cx}" cy="${SPIN.cy}" r="${SPIN.r}" fill="none" stroke="${BACKGROUND_ORBIT}" stroke-width="3" stroke-dasharray="4.5 4.5"/>`;
+	}
+	return `<g id="mark-working">${spinner(PALETTE.working.accent, now)}</g>`;
 }
 
 /** Paused by a usage limit, glance style: the dashed border and the title, dimmed. */
@@ -1303,6 +1321,20 @@ export interface MachineKeyInput {
 /** Green headroom, amber tight, red act now: the same colours as usage pace. */
 const LEVEL_COLOR: Record<Level, string> = { ok: PACE_COLOR.under, busy: PACE_COLOR.ahead, high: PACE_COLOR.over };
 const levelInk = (level: Level): string => (level === "ok" ? WHITE : LEVEL_COLOR[level]);
+
+/** The detailed texts' shapes as drawn marks, so a level never rests on colour alone: ● normal, ▲ busy, ■ maxed out. */
+function levelShape(level: Level, cx: number, cy: number, size: number, fill: string, outline?: string): string {
+	const h = size / 2;
+	const edge = outline ? ` stroke="${outline}" stroke-width="1.5" stroke-linejoin="round"` : "";
+	const f = (n: number): string => n.toFixed(1);
+	const body =
+		level === "ok"
+			? `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(h)}" fill="${fill}"${edge}/>`
+			: level === "busy"
+				? `<path d="M${f(cx)} ${f(cy - h)}L${f(cx + h)} ${f(cy + h * 0.8)}L${f(cx - h)} ${f(cy + h * 0.8)}Z" fill="${fill}"${edge}/>`
+				: `<rect x="${f(cx - h)}" y="${f(cy - h)}" width="${f(size)}" height="${f(size)}" rx="1.5" fill="${fill}"${edge}/>`;
+	return `<g id="level-${level}">${body}</g>`;
+}
 const CPU_TEXT: Record<Level, string> = { ok: "● headroom", busy: "▲ busy", high: "■ maxed out" };
 /** Shorter, to fit after "P-cores". */
 const P_TEXT: Record<Level, string> = { ok: "● P-cores free", busy: "▲ P-cores busy", high: "■ P-cores maxed" };
@@ -1463,6 +1495,7 @@ function renderMachineSummary(s: MachineSnapshot, path: string): string {
 		const ink = r.level ? levelInk(r.level) : QUIET;
 		parts.push(text(12, y, fit(r.label, 64, 14, 0.3), { size: 14, weight: 800, fill: DIM, spacing: 0.3 }));
 		parts.push(text(132, y, r.value, { size: 18, weight: 800, fill: ink, anchor: "end" }));
+		if (r.level) parts.push(levelShape(r.level, 132 - pxWidth(r.value, 18) - 9, y - 5, 10, ink));
 		parts.push(r.bar(y + 9));
 	});
 	return svg(parts.join(""));
@@ -1490,13 +1523,15 @@ function partsRing(parts: BarPart[]): string {
 }
 
 /** Laid out like the Usage key's ring: the title on top, the number in the middle with a small "%". */
-function glanceTile(value: string, title: string, ink: string, ring: string): string {
+function glanceTile(value: string, title: string, level: Level, ring: string): string {
+	const ink = levelInk(level);
 	const digits = value.length;
 	const size = digits >= 3 ? 26 : 32;
 	return svg(
 		`<rect width="${SIZE}" height="${SIZE}" fill="${BG}"/>` +
 			text(72, 22, fit(title, 132, 14, 0.3), { size: 14, weight: 800, fill: DIM, anchor: "middle", spacing: 0.3 }) +
 			ring +
+			levelShape(level, RING.cx, RING.cy + 27, 12, ink) +
 			text(RING.cx - 4, RING.cy + size * 0.36, value, { size, weight: 800, fill: ink, anchor: "middle" }) +
 			text(RING.cx - 4 + digits * size * 0.29 + 2, RING.cy + size * 0.36, "%", { size: 15, weight: 700, fill: DIM }),
 	);
@@ -1509,13 +1544,13 @@ function renderMachineGlance(stat: MachineStat, s: MachineSnapshot, path: string
 			const main = mainCluster(s.cpu)!;
 			const level = cpuLevel(main.busy);
 			const parts = s.cpu.clusters.map((c) => ({ weight: c.cores, fill: c.busy / 100, color: LEVEL_COLOR[cpuLevel(c.busy)] }));
-			return glanceTile(String(Math.round(main.busy)), s.cpu.clusters.length > 1 ? "P-CORES" : "CPU", levelInk(level), partsRing(parts));
+			return glanceTile(String(Math.round(main.busy)), s.cpu.clusters.length > 1 ? "P-CORES" : "CPU", level, partsRing(parts));
 		}
 		case "memory": {
 			if (!s.memory) return renderMessage("Can't read memory", SOFT, heading);
 			const level = memoryLevel(s.memory);
 			const used = Math.round(100 - s.memory.freePercent);
-			return glanceTile(String(used), "MEMORY", levelInk(level), partsRing([{ weight: 1, fill: used / 100, color: LEVEL_COLOR[level] }]));
+			return glanceTile(String(used), "MEMORY", level, partsRing([{ weight: 1, fill: used / 100, color: LEVEL_COLOR[level] }]));
 		}
 		case "disk": {
 			const disk = s.disks.get(path);
@@ -1523,7 +1558,7 @@ function renderMachineGlance(stat: MachineStat, s: MachineSnapshot, path: string
 			if ("error" in disk) return renderMessage(disk.error, SOFT, heading);
 			const level = diskLevel(disk);
 			const used = Math.round(usedPercent(disk));
-			return glanceTile(String(used), diskTitle(path), levelInk(level), partsRing([{ weight: 1, fill: used / 100, color: LEVEL_COLOR[level] }]));
+			return glanceTile(String(used), diskTitle(path), level, partsRing([{ weight: 1, fill: used / 100, color: LEVEL_COLOR[level] }]));
 		}
 		default:
 			return renderSummaryGlance(s, path);
@@ -1550,6 +1585,7 @@ function renderSummaryGlance(s: MachineSnapshot, path: string): string {
 		if (c.value !== undefined && c.level) {
 			const h = Math.max(6, ((bottom - top) * Math.min(100, c.value)) / 100);
 			parts.push(`<rect x="${x}" y="${(bottom - h).toFixed(1)}" width="${width}" height="${h.toFixed(1)}" rx="6" fill="${LEVEL_COLOR[c.level]}"/>`);
+			parts.push(levelShape(c.level, mid, top + 13, 12, WHITE, BG));
 		}
 		const value = c.value === undefined ? "—" : String(Math.round(c.value));
 		parts.push(text(mid, 31, value, { size: value.length >= 3 ? 19 : 24, weight: 800, fill: c.level ? levelInk(c.level) : QUIET, anchor: "middle" }));
@@ -1585,6 +1621,7 @@ export function renderBackKey(attention: boolean, overflow = 0): string {
 	return svg(
 		`<rect width="${SIZE}" height="${SIZE}" fill="${BG}"/>` +
 			`<path d="M82 ${40 - lift} 50 ${72 - lift}l32 32" fill="none" stroke="${color}" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>` +
+			(attention ? stateGlyph("input", 112, 30, 12, false, color) : "") +
 			(overflow > 0 ? text(72, 128, `+${overflow} more`, { size: 16, weight: 750, fill: SOFT, anchor: "middle" }) : ""),
 	);
 }

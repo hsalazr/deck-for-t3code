@@ -315,7 +315,30 @@ test("hold cue: progress and 'Hold to run now', or where to enable actions", () 
 	assert.ok(run.includes(">Hold to run now<") && run.includes('id="hold-progress"'));
 	const off = view(task(), { cue: { kind: "enable" } });
 	assert.ok(off.includes(">Enable in settings<") && !off.includes("hold-progress"));
-	assert.ok(view(task(), { style: "glance", cue: { kind: "run", progress: 0.2 } }).includes(">Hold to run now<"));
+});
+
+test("held in Glance, the countdown gives way to the task's title, so identical schedules still say which task runs", () => {
+	const audit = task({ id: "audit", title: "Nightly dependency audit" });
+	const retry = task({ id: "retry", title: "Add retry to checkout flow" });
+	const cue = { kind: "run", progress: 0.3 } as const;
+	// Without the hold the two keys are the same picture: only the countdown shows.
+	assert.equal(view(audit, { style: "glance" }), view({ ...retry, title: audit.title }, { style: "glance" }));
+	const a = view(audit, { style: "glance", cue });
+	const b = view(retry, { style: "glance", cue });
+	assert.notEqual(a, b);
+	assert.ok(a.includes(">Nightly<") && a.includes(">dependency<") && a.includes(">audit<"), "wrapped on word boundaries");
+	assert.ok(b.includes(">Hold to run<") && b.includes('id="hold-progress"') && !b.includes("NEXT RUN") && !b.includes(">2h 15m<"));
+	assert.deepEqual(checkSvg(a), []);
+	// A long title keeps to three lines, the last cut with an ellipsis.
+	const long = view(task({ title: "Weekly dependency audit for every package in the whole monorepo, including vendored forks" }), { style: "glance", cue });
+	assert.equal(long.match(/font-weight="700"/g)?.length, 3);
+	assert.ok(long.includes("…"));
+	assert.deepEqual(checkSvg(long), []);
+	// Actions off: nothing will run, so the key keeps its countdown under the settings hint.
+	const off = view(audit, { style: "glance", cue: { kind: "enable" } });
+	assert.ok(off.includes(">Enable in settings<") && off.includes(">2h 15m<"));
+	// Detailed already shows the title under the cue.
+	assert.ok(view(audit, { cue }).includes(">Nightly"));
 });
 
 test("hostile text is escaped and cleaned", () => {

@@ -1883,9 +1883,9 @@ const TASK_ICON = {
 };
 
 /** The hold cue over a finished key: a chip saying what holding does, and the progress when it can run. */
-function scheduledCue(cue: ScheduledCue | undefined): string {
+function scheduledCue(cue: ScheduledCue | undefined, glance = false): string {
 	if (!cue) return "";
-	const label = cue.kind === "run" ? "Hold to run now" : "Enable in settings";
+	const label = cue.kind === "run" ? (glance ? "Hold to run" : "Hold to run now") : "Enable in settings";
 	return (
 		`<g id="hold-cue"><rect x="5" y="106" width="134" height="30" rx="15" fill="${WHITE}"/>` +
 		text(72, 126, label, { size: 14, weight: 750, fill: INK, anchor: "middle" }) +
@@ -1969,6 +1969,20 @@ function renderTaskGlance(task: ScheduledTask, face: TaskFace, animation: Animat
 	);
 }
 
+/**
+ * The Glance key while held to run: the countdown gives way to the task's title (three lines at most),
+ * so a key on "Whichever runs next", or two tasks on the same schedule, say which task the hold will run.
+ */
+function renderTaskGlanceHold(task: ScheduledTask): string {
+	const unit = 17 * EM;
+	const lines = wrapWidths(task.title, [128 / unit, 128 / unit, 128 / unit]);
+	const top = lines.length === 1 ? 54 : lines.length === 2 ? 42 : 30;
+	return svg(
+		`<rect width="${SIZE}" height="${SIZE}" fill="${BG}"/>` +
+			lines.map((line, i) => text(72, top + i * 22, line, { size: 17, weight: 700, fill: WHITE, anchor: "middle" })).join(""),
+	);
+}
+
 /** A message with a calendar over it: no tasks, or the chosen one is gone. */
 function renderTaskNote(lines: string[], sub: string[]): string {
 	return svg(
@@ -1995,8 +2009,9 @@ export function renderScheduledKey(input: ScheduledKeyInput): string {
 	}
 	const task = pick.task;
 	const face = faceOf(task);
-	const markup = input.style === "glance" ? renderTaskGlance(task, face, animation, now) : renderTaskDetailed(task, face, animation, now);
-	return overlay(markup, scheduledCue(input.cue));
+	const glance = input.style === "glance";
+	const markup = !glance ? renderTaskDetailed(task, face, animation, now) : input.cue?.kind === "run" ? renderTaskGlanceHold(task) : renderTaskGlance(task, face, animation, now);
+	return overlay(markup, scheduledCue(input.cue, glance));
 }
 
 // ---------- Dictate key ----------

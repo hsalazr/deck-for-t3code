@@ -231,6 +231,10 @@ sections.push(
 		["days away", sched(task({ nextRunAt: mins(60 * 24 * 6 + 18 * 60) }), glance)],
 		["due now", sched(task({ nextRunAt: now - 1000 }), glance)],
 		["hold to run now", sched(task(), { ...glance, cue: { kind: "run", progress: 0.4 } })],
+		["hold · short title", sched(task({ title: "Nightly dependency audit" }), { ...glance, cue: { kind: "run", progress: 0.1 } })],
+		["hold · one word", sched(task({ title: "Backup" }), { ...glance, cue: { kind: "run", progress: 0.6 } })],
+		["hold · long title", sched(task({ title: "Weekly dependency audit for every package in the whole monorepo, including vendored forks" }), { ...glance, cue: { kind: "run", progress: 0.8 } })],
+		["hold · unbroken title", sched(task({ title: "nightly-dependency-audit-for-acme-web-monorepo" }), { ...glance, cue: { kind: "run", progress: 0.5 } })],
 	]],
 	["Scheduled · no task", [
 		["no tasks at all", sched(undefined)],

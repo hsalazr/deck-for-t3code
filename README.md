@@ -193,7 +193,9 @@ Lines beyond a deck's maximum are ignored on that deck. On Neo and Mini there is
 
 ### Usage
 
-One usage limit (weekly, per model, 5-hour: whatever T3 Code reports for your providers). Pick it and a style in the key settings. The tile shows percent used, a bar with a white tick at *even pace* (the share of the window that has passed), how far ahead or under pace you are, and time to reset (`resets in 3d 8h`). Within 3 points counts as on pace. Tap to refresh now. If T3 Code goes away the numbers turn grey and the tile says "stale".
+One usage limit (weekly, per model, 5-hour: whatever T3 Code reports for your providers). Pick it and a style in the key settings. The tile shows percent used, a bar with a white tick at *even pace* (the share of the window that has passed), how far ahead or under pace you are, and time to reset (`resets in 3d 8h`). Within 3 points counts as on pace. Tap to refresh now.
+
+**Stale readings.** When the plugin loses T3 Code (it quits, or you sign out), Usage keys say `STALE` at once, with the last reading dimmed under it, and refresh as soon as T3 Code is back. An account served through a hub says `STALE` too when T3 couldn't read its hub on the last refresh, even if the other providers refreshed; the plugin tries again after 30 seconds. A stale key drops the brand color, so it never passes for a live grey one like Cursor's.
 
 **Which limits.** Every provider T3 Code reports is grouped under its own heading in the **Limit** picker (built-in providers, CLIProxyAPI hubs and HTTP quota sources). With no pick, the key shows Claude's weekly window as before; without Claude, the first provider's weekly limit that covers all models; otherwise the first limit. On the key itself, titles use short provider codes (`CC` for Claude Code, `AGY` for Antigravity, `CDX` for Codex, `OC` for OpenCode, etc.; hub accounts with a plan read `CDX PLUS` / `CDX PRO`, never an email) and compact long model-group labels while keeping `5H` / `WK` suffixes visible: when space runs out, a long plan is shortened first (`CDX ENT WK`), then the model group. In the picker each limit starts with the same code (`CC · Weekly (42%)`), so the closed picker still says which provider it is. A limit you saved keeps working across refreshes.
 
@@ -205,7 +207,7 @@ One usage limit (weekly, per model, 5-hour: whatever T3 Code reports for your pr
 
 The bar's fill is green under pace, blue on pace, amber ahead and red from 90% used; the pace line turns red when you're more than 15 points ahead, and the big number goes amber from 75% and red from 90%. Turn on **Use provider brand color** in the key's settings to color the bar or ring by provider (e.g. Claude orange, Antigravity violet, Codex emerald) instead of pace colors while keeping the white even-pace tick and pace text.
 
-**Style: Ring** draws one segment per day for weekly limits or per hour for a 5-hour limit, filling clockwise from the top, with the percentage in the middle. Fill colour shows pace: green under, blue on pace, amber ahead, red when more than 15 points ahead or at 90% or more.
+**Style: Ring** draws one segment per day for weekly limits or per hour for a 5-hour limit, filling clockwise from the top, with the percentage in the middle. Fill colour shows pace: green under, blue on pace, amber ahead, red when more than 15 points ahead or at 90% or more. When stale, the middle says `STALE` with the last percentage under it, smaller and without the ticket count, and the ring is dimmed. The bar style puts `STALE` where the pace was.
 
 ### Machine
 

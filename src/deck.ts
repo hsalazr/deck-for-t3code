@@ -210,7 +210,11 @@ export class Deck {
 		this.#updates = updates;
 		this.#scheduled = scheduled;
 		this.#host = host;
-		monitor.on("change", () => this.#relayout());
+		monitor.on("change", () => {
+			// Usage readings go stale the moment the thread monitor loses T3, and refresh when it's back.
+			usage.setOnline(monitor.snapshot.connection.kind === "ok");
+			this.#relayout();
+		});
 		usage.on("change", () => this.#render((e) => e.kind === "usage"));
 		machine.on("change", () => this.#render((e) => e.kind === "machine"));
 		updates?.on("change", () => this.#render((e) => e.kind === "updates"));
@@ -808,7 +812,8 @@ export class Deck {
 						pace: metric ? pace(metric.window, now) : undefined,
 						empty: metric ? undefined : emptyState(usage.providers, usage.hubs ?? [], entry.settings.metric),
 						now,
-						ok: usage.ok,
+						// A hub account this refresh couldn't read is old even when the providers refreshed.
+						ok: usage.ok && !metric?.stale,
 						loading: usage.fetchedAt === 0 && usage.ok === false && usage.detail === "Loading…",
 						style: entry.settings.style === "ring" ? "ring" : "bar",
 						providerColor: entry.settings.providerColor === true,

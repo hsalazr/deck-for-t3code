@@ -8,7 +8,7 @@ import { CONFIRM_HOLD_MS, Deck, type DeckHost, type KeyKind, type KeySettings } 
 import type { ThreadCard } from "../src/model.ts";
 import type { ThreadCommands } from "../src/t3/commands.ts";
 import type { Connection, Monitor, Snapshot } from "../src/t3/monitor.ts";
-import type { UsageMonitor } from "../src/t3/usage-monitor.ts";
+import type { UsageMonitor, UsageSnapshot } from "../src/t3/usage-monitor.ts";
 import type { MachineMonitor, MachineSnapshot } from "../src/machine.ts";
 import type { UpdatesMonitor } from "../src/t3/updates-monitor.ts";
 import type { ScheduledMonitor } from "../src/t3/scheduled-monitor.ts";
@@ -44,9 +44,13 @@ class FakeMonitor extends EventEmitter {
 }
 
 class FakeUsage extends EventEmitter {
-	snapshot = { providers: [], ok: true, fetchedAt: 1, detail: "" };
+	snapshot: Partial<UsageSnapshot> = { providers: [], ok: true, fetchedAt: 1, detail: "" };
+	online: boolean[] = [];
 	setWanted(): void {}
 	refresh(): void {}
+	setOnline(online: boolean): void {
+		this.online.push(online);
+	}
 }
 
 class FakeCommands {
@@ -849,6 +853,28 @@ function scheduledDeck(scheduled: FakeScheduled, settings: KeySettings = {}) {
 	d.add("scheduled", key as never, settings);
 	return { d, key };
 }
+
+test("usage key: STALE as soon as the thread monitor loses T3 (refreshing when it's back), and for a hub account the last refresh couldn't read", async () => {
+	const usage = new FakeUsage();
+	const own = { instanceId: "claudeAgent", driver: "claudeAgent", displayName: "Claude", windows: [{ id: "seven_day", label: "Weekly", usedPercent: 40 }] };
+	const hubbed = { instanceId: "~hub:acme:a:", driver: "codex", displayName: "Codex Plus", windows: [{ id: "primary", label: "Weekly", usedPercent: 70 }], hub: { sourceId: "acme", hubLabel: "Acme Hub", driver: "Codex", name: "a", plan: "Plus" }, stale: true as const };
+	usage.snapshot = { providers: [own, hubbed], ok: true, fetchedAt: 1, detail: "" };
+	const d = new Deck(monitor as unknown as Monitor, usage as unknown as UsageMonitor, commands as unknown as ThreadCommands, host);
+	const mine = fakeAction("u1", 1);
+	const theirs = fakeAction("u2", 2);
+	try {
+		d.add("usage", mine as never, {});
+		d.add("usage", theirs as never, { metric: "~hub:acme:a::primary" });
+		await flush();
+		assert.ok(!mine.last().includes("STALE") && mine.last().includes(">40<"), "a fresh provider reads as current");
+		assert.ok(theirs.last().includes(">STALE<") && theirs.last().includes(">70<"), "the hub's old reading says STALE though the snapshot is ok");
+		monitor.setCards([], { kind: "offline", detail: "", reason: "not-running" });
+		monitor.setCards([], { kind: "ok" });
+		assert.deepEqual(usage.online.slice(-2), [false, true], "the usage monitor hears T3 go and come back");
+	} finally {
+		d.dispose();
+	}
+});
 
 test("scheduled key: the stream is open only while one is on a deck", async () => {
 	const scheduled = new FakeScheduled();

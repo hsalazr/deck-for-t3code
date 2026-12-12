@@ -1094,6 +1094,23 @@ function ticketBadge(count: number, nextExpiresAt: string | undefined, now: numb
 const PACE_COLOR = { ahead: "#F5A524", over: "#FF242F", on: "#297EFF", under: "#00E069", unknown: DIM };
 const STALE = QUIET;
 const STALE_FILL = DIM;
+/**
+ * A stale Usage key's meter: the old fill in QUIET on a darker track, dimmer than
+ * every live fill (Cursor's grey brand color included). The `STALE` chip says it in words.
+ */
+const USAGE_STALE_FILL = QUIET;
+const USAGE_STALE_TRACK = "#2C313A";
+
+/** `STALE` in an outlined pill, `top` its top edge; centred on `x`, or starting there. Stale never rests on colour alone. */
+function staleChip(x: number, top: number, anchor: "start" | "middle"): string {
+	const h = 19;
+	const w = Math.round(pxWidth("STALE", 14) + 12);
+	const left = anchor === "middle" ? Math.round(x - w / 2) : x;
+	return (
+		`<rect x="${left + 0.75}" y="${top + 0.75}" width="${w - 1.5}" height="${h - 1.5}" rx="${(h - 1.5) / 2}" fill="none" stroke="${SOFT}" stroke-width="1.5"/>` +
+		text(left + w / 2, top + 14.5, "STALE", { size: 14, weight: 800, fill: WHITE, anchor: "middle", spacing: 0.5 })
+	);
+}
 
 const titleUnits = (maxPx: number): number => maxPx / (14 * EM + 0.3 * 0.8);
 const fitsTitle = (s: string, maxPx: number): boolean => textWidth(s) <= titleUnits(maxPx);
@@ -1169,6 +1186,7 @@ export function usageTitle(metric: UsageMetric, maxPx = 120): string {
 /**
  * Usage tile: label, big used %, a bar with a tick at even pace (the share of
  * the window elapsed), how far ahead or under pace you are, and time to reset.
+ * Stale (`ok` false): a `STALE` chip where the pace was, the old % and bar dimmed.
  */
 export function renderUsageKey(input: UsageKeyInput): string {
 	const { metric, pace } = input;
@@ -1197,20 +1215,21 @@ export function renderUsageKey(input: UsageKeyInput): string {
 	const x0 = 12;
 	const width = 120;
 	const y = 80;
-	parts.push(`<rect x="${x0}" y="${y}" width="${width}" height="10" rx="5" fill="${TRACK}"/>`);
+	parts.push(`<rect x="${x0}" y="${y}" width="${width}" height="10" rx="5" fill="${stale ? USAGE_STALE_TRACK : TRACK}"/>`);
 	const fillWidth = Math.max(used > 0 ? 4 : 0, (width * Math.min(100, pace.used)) / 100);
-	if (fillWidth > 0) parts.push(`<rect x="${x0}" y="${y}" width="${fillWidth.toFixed(1)}" height="10" rx="5" fill="${stale ? STALE_FILL : fill}"/>`);
+	if (fillWidth > 0) parts.push(`<rect x="${x0}" y="${y}" width="${fillWidth.toFixed(1)}" height="10" rx="5" fill="${stale ? USAGE_STALE_FILL : fill}"/>`);
 	if (pace.elapsed !== null) {
 		// Whole pixels: a fractional position changes every few seconds and would re-send an identical-looking key.
 		const mx = Math.round(x0 + (width * pace.elapsed) / 100);
-		parts.push(`<rect x="${mx - 1.5}" y="${y - 5}" width="3" height="20" rx="1.5" fill="${WHITE}"/>`);
+		parts.push(`<rect x="${mx - 1.5}" y="${y - 5}" width="3" height="20" rx="1.5" fill="${stale ? SOFT : WHITE}"/>`);
 	}
 
-	// Pace line. Stale numbers can't say much about pace, so it says "stale" instead.
+	// Pace line. Stale numbers can't say much about pace, so a STALE chip stands there instead.
 	let paceText: string;
 	let paceColor: string;
 	if (stale) {
-		paceText = "stale";
+		parts.push(staleChip(12, 98, "start"));
+		paceText = "";
 		paceColor = SOFT;
 	} else if (pace.delta === null) {
 		paceText = "pace unknown";
@@ -1228,7 +1247,7 @@ export function renderUsageKey(input: UsageKeyInput): string {
 			paceColor = PACE_COLOR.on;
 		}
 	}
-	parts.push(text(12, 113, paceText, { size: 15, weight: 700, fill: paceColor }));
+	if (paceText) parts.push(text(12, 113, paceText, { size: 15, weight: 700, fill: paceColor }));
 	if (pace.resetsInMs !== null) parts.push(text(12, 133, fit(`resets in ${formatDuration(pace.resetsInMs)}`, 120, 14), { size: 14, weight: 550, fill: DIM }));
 	return svg(parts.join(""));
 }
@@ -1592,13 +1611,15 @@ const RING = { cx: 72, cy: 82, r: 45, width: 12, gapDeg: 5 };
  * Ring style: the window as a circle of segments (days or hours), filled
  * clockwise from the top with usage. The white tick marks even pace (how much
  * of the window has passed); the fill colour says ahead or under.
+ * Stale: the ring dimmed, a `STALE` chip in the middle and the old % under it, smaller; no tickets.
  */
 function renderUsageRing(metric: UsageMetric, p: Pace, stale: boolean, tickets?: number, brandColor?: string): string {
 	const segments = ringSegments(metric.window.windowDurationMins);
 	const gap = segments > 1 ? RING.gapDeg : 0;
 	const span = 360 / segments;
 	const usedDeg = (360 * Math.min(100, p.used)) / 100;
-	const fill = stale ? STALE_FILL : (brandColor ?? paceFill(p));
+	const fill = stale ? USAGE_STALE_FILL : (brandColor ?? paceFill(p));
+	const track = stale ? USAGE_STALE_TRACK : TRACK;
 
 	const parts: string[] = [`<rect width="${SIZE}" height="${SIZE}" fill="${BG}"/>`];
 	parts.push(text(72, 22, usageTitle(metric, 124), { size: 14, weight: 800, fill: DIM, anchor: "middle", spacing: 0.3 }));
@@ -1606,7 +1627,7 @@ function renderUsageRing(metric: UsageMetric, p: Pace, stale: boolean, tickets?:
 	for (let i = 0; i < segments; i++) {
 		const start = i * span + gap / 2;
 		const end = (i + 1) * span - gap / 2;
-		parts.push(arc(start, end, TRACK));
+		parts.push(arc(start, end, track));
 		const filledEnd = Math.min(end, usedDeg);
 		if (filledEnd > start) parts.push(arc(start, filledEnd, fill));
 	}
@@ -1614,18 +1635,23 @@ function renderUsageRing(metric: UsageMetric, p: Pace, stale: boolean, tickets?:
 		const deg = (360 * p.elapsed) / 100;
 		const inner = polar(deg, RING.r - RING.width / 2 - 3);
 		const outer = polar(deg, RING.r + RING.width / 2 + 3);
-		parts.push(`<line x1="${Math.round(inner.x)}" y1="${Math.round(inner.y)}" x2="${Math.round(outer.x)}" y2="${Math.round(outer.y)}" stroke="${WHITE}" stroke-width="3" stroke-linecap="round"/>`);
+		parts.push(`<line x1="${Math.round(inner.x)}" y1="${Math.round(inner.y)}" x2="${Math.round(outer.x)}" y2="${Math.round(outer.y)}" stroke="${stale ? SOFT : WHITE}" stroke-width="3" stroke-linecap="round"/>`);
 	}
 
 	const used = Math.round(p.used);
+	if (stale) {
+		parts.push(staleChip(RING.cx, RING.cy - 19, "middle"));
+		parts.push(text(RING.cx, RING.cy + 21, `${used}%`, { size: 18, weight: 800, fill: STALE, anchor: "middle" }));
+		return svg(parts.join(""));
+	}
 	const digits = String(used).length;
 	const size = digits >= 3 ? 26 : 32;
 	// With tickets the % lifts a little, and the ticket sits under it, inside the ring.
 	const lift = tickets ? 8 : 0;
-	parts.push(text(RING.cx - 4, RING.cy + size * 0.36 - lift, String(used), { size, weight: 800, fill: stale ? STALE : WHITE, anchor: "middle" }));
-	parts.push(text(RING.cx - 4 + digits * size * 0.29 + 2, RING.cy + size * 0.36 - lift, "%", { size: 15, weight: 700, fill: stale ? STALE : DIM }));
+	parts.push(text(RING.cx - 4, RING.cy + size * 0.36 - lift, String(used), { size, weight: 800, fill: WHITE, anchor: "middle" }));
+	parts.push(text(RING.cx - 4 + digits * size * 0.29 + 2, RING.cy + size * 0.36 - lift, "%", { size: 15, weight: 700, fill: DIM }));
 	if (tickets) {
-		const ink = stale ? STALE : WHITE;
+		const ink = WHITE;
 		const label = ticketCount(tickets);
 		const w = 20;
 		const left = RING.cx - (w + 3 + pxWidth(label, 15)) / 2;

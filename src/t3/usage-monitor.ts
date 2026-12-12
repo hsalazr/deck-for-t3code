@@ -16,6 +16,11 @@
  * the first sources event (the server emits the current set right after the
  * snapshot), and closes. No socket stays open between refreshes. If the
  * stream fails, the refresh falls back to `server.getConfig`.
+ *
+ * Nothing old is shown as current: hub accounts a refresh couldn't read (no
+ * sources event, the `getConfig` fallback, or their hub reported an error) are
+ * kept but marked `stale`, and when the thread monitor loses T3 (`setOnline`)
+ * the whole snapshot goes stale at once instead of at the next refresh.
  */
 import { EventEmitter } from "node:events";
 
@@ -70,6 +75,10 @@ export class UsageMonitor extends EventEmitter<{ change: [UsageSnapshot]; log: [
 	readonly #hubGraceMs: number;
 	/** Last hub accounts T3 reported, kept when a refresh can't tell. */
 	#hub: { accounts: UsageProvider[]; hubs: HubStatus[] } = { accounts: [], hubs: [] };
+	/** What the thread monitor last said about T3; starts true so the first poll's "ok" doesn't refresh twice. */
+	#online = true;
+	/** A refresh asked for while one was running: run again when it ends, so the answer is from after the ask. */
+	#again = false;
 
 	snapshot: UsageSnapshot = { ok: false, detail: "Loading…", providers: [], fetchedAt: 0 };
 
@@ -96,12 +105,31 @@ export class UsageMonitor extends EventEmitter<{ change: [UsageSnapshot]; log: [
 		clearTimeout(this.#timer);
 	}
 
-	/** Refresh now (a Usage key press, or a Usage key appeared). */
+	/** Refresh now (a Usage key press, a Usage key appeared, or T3 is back). */
 	refresh(): void {
 		if (!this.#running) return;
+		if (this.#busy) {
+			this.#again = true;
+			return;
+		}
 		clearTimeout(this.#timer);
 		this.#delay = REFRESH_MS;
 		void this.#tick();
+	}
+
+	/**
+	 * Whether the thread monitor reaches T3 (its connection is "ok"). Losing it
+	 * marks what this has stale now, not after the next refresh (up to 20
+	 * minutes away); getting it back refreshes at once.
+	 */
+	setOnline(online: boolean): void {
+		if (online === this.#online) return;
+		this.#online = online;
+		if (online) return this.refresh();
+		const loading = this.snapshot.fetchedAt === 0 && this.snapshot.detail === "Loading…";
+		if (!this.snapshot.ok && !loading) return;
+		this.snapshot = { ...this.snapshot, ok: false, detail: "T3 offline" };
+		this.emit("change", this.snapshot);
 	}
 
 	async #tick(): Promise<void> {
@@ -111,11 +139,14 @@ export class UsageMonitor extends EventEmitter<{ change: [UsageSnapshot]; log: [
 		try {
 			const read = await this.#fetch();
 			if (read.hub) this.#hub = read.hub;
-			const providers = [...read.providers, ...this.#hub.accounts];
+			const accounts = hubAccounts(this.#hub, read.hub !== undefined);
+			const providers = [...read.providers, ...accounts];
 			this.snapshot = { ok: true, providers, hubs: this.#hub.hubs, fetchedAt: Date.now() };
 			const checked = checkedKey(providers);
 			delay = this.#delay = nextRefreshDelay(this.#delay, this.#checked, checked);
 			this.#checked = checked;
+			// Hub accounts this refresh couldn't read are on screen as stale: try again soon, not in up to 20 minutes.
+			if (!read.hub && accounts.length > 0) delay = RETRY_MS;
 		} catch (error) {
 			delay = RETRY_MS;
 			this.snapshot = { ...this.snapshot, ok: false, detail: (error as Error).message };
@@ -123,6 +154,11 @@ export class UsageMonitor extends EventEmitter<{ change: [UsageSnapshot]; log: [
 		} finally {
 			this.#busy = false;
 			this.emit("change", this.snapshot);
+			if (this.#again) {
+				this.#again = false;
+				this.#delay = REFRESH_MS;
+				delay = 0;
+			}
 			if (this.#running && this.#wanted) this.#timer = setTimeout(() => void this.#tick(), delay);
 		}
 	}
@@ -138,6 +174,15 @@ export class UsageMonitor extends EventEmitter<{ change: [UsageSnapshot]; log: [
 		const plain = await this.#rpc.open();
 		return { providers: parseProviders(await rpcOnce(plain, "server.getConfig", {})) };
 	}
+}
+
+/**
+ * The hub accounts to show: all of them marked stale when this refresh didn't
+ * read the hubs (`fresh` false), else those of a hub that reported an error.
+ */
+export function hubAccounts(hub: { accounts: readonly UsageProvider[]; hubs: readonly HubStatus[] }, fresh: boolean): UsageProvider[] {
+	const failed = new Set(hub.hubs.filter((h) => h.error).map((h) => h.id));
+	return hub.accounts.map((a) => (!fresh || (a.hub && failed.has(a.hub.sourceId)) ? { ...a, stale: true as const } : a));
 }
 
 /**

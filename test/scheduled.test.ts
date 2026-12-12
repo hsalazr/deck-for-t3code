@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, mock, test } from "node:test";
 
-import { checkSvg } from "./assets.test.ts";
+import { checkSvg } from "./svg-check.ts";
 import { MIN_FONT_PX, faceOf, nextScheduledFrame, renderScheduledKey, type ScheduledKeyInput } from "../src/render.ts";
 import {
 	agoText,

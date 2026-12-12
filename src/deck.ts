@@ -209,7 +209,7 @@ export class Deck {
 		this.#scheduled = scheduled;
 		this.#host = host;
 		monitor.on("change", () => this.#relayout());
-		usage.on("change", () => this.#render());
+		usage.on("change", () => this.#render((e) => e.kind === "usage"));
 		machine.on("change", () => this.#render((e) => e.kind === "machine"));
 		updates?.on("change", () => this.#render((e) => e.kind === "updates"));
 		scheduled?.on("change", () => this.#render((e) => e.kind === "scheduled"));
@@ -275,7 +275,7 @@ export class Deck {
 		if (!entry) return;
 		entry.settings = settings;
 		if (entry.kind === "machine") this.#syncMachine();
-		this.#render();
+		this.#render((e) => e === entry);
 	}
 
 	/**
@@ -847,7 +847,7 @@ export class Deck {
 					? cue
 						? progressFrame(entry.downAt!, now)
 						: entry.downAt! + HOLD_CUE_MS
-					: earliest(nextOverviewFrame(overviewState(counts), animation, now), releasable && !armed ? entry.downAt! + LONG_PRESS_MS : undefined);
+					: earliest(nextOverviewFrame(overviewState(counts), animation, now, this.#threadStyle), releasable && !armed ? entry.downAt! + LONG_PRESS_MS : undefined);
 				return { markup, next };
 			}
 			case "action": {

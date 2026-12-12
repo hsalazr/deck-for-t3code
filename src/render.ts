@@ -571,9 +571,11 @@ export function isOverviewAnimated(state: OverviewState, animation: AnimationMod
 }
 
 /** When the Overview tile next changes on its own (blink edge or spinner step). */
-export function nextOverviewFrame(state: OverviewState, animation: AnimationMode, now: number): number | undefined {
+export function nextOverviewFrame(state: OverviewState, animation: AnimationMode, now: number, style: KeyStyle = "detailed"): number | undefined {
 	if (!isOverviewAnimated(state, animation)) return undefined;
 	if (state === "failed" || state === "input") return nextFlashEdge(state, now);
+	// The glance tile draws no spinner, so a spinner step would repeat the same picture.
+	if (style === "glance") return undefined;
 	return nextBoundary(now, SPIN_STEP_MS);
 }
 
@@ -1185,8 +1187,9 @@ export function renderUsageKey(input: UsageKeyInput): string {
 	const fillWidth = Math.max(used > 0 ? 4 : 0, (width * Math.min(100, pace.used)) / 100);
 	if (fillWidth > 0) parts.push(`<rect x="${x0}" y="${y}" width="${fillWidth.toFixed(1)}" height="10" rx="5" fill="${stale ? STALE_FILL : fill}"/>`);
 	if (pace.elapsed !== null) {
-		const mx = x0 + (width * pace.elapsed) / 100;
-		parts.push(`<rect x="${(mx - 1.5).toFixed(1)}" y="${y - 5}" width="3" height="20" rx="1.5" fill="${WHITE}"/>`);
+		// Whole pixels: a fractional position changes every few seconds and would re-send an identical-looking key.
+		const mx = Math.round(x0 + (width * pace.elapsed) / 100);
+		parts.push(`<rect x="${mx - 1.5}" y="${y - 5}" width="3" height="20" rx="1.5" fill="${WHITE}"/>`);
 	}
 
 	// Pace line. Stale numbers can't say much about pace, so it says "stale" instead.
@@ -1597,7 +1600,7 @@ function renderUsageRing(metric: UsageMetric, p: Pace, stale: boolean, tickets?:
 		const deg = (360 * p.elapsed) / 100;
 		const inner = polar(deg, RING.r - RING.width / 2 - 3);
 		const outer = polar(deg, RING.r + RING.width / 2 + 3);
-		parts.push(`<line x1="${inner.x.toFixed(1)}" y1="${inner.y.toFixed(1)}" x2="${outer.x.toFixed(1)}" y2="${outer.y.toFixed(1)}" stroke="${WHITE}" stroke-width="3" stroke-linecap="round"/>`);
+		parts.push(`<line x1="${Math.round(inner.x)}" y1="${Math.round(inner.y)}" x2="${Math.round(outer.x)}" y2="${Math.round(outer.y)}" stroke="${WHITE}" stroke-width="3" stroke-linecap="round"/>`);
 	}
 
 	const used = Math.round(p.used);

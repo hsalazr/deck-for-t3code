@@ -4,16 +4,20 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-12
+
+The Usage key for people who run several providers. Each limit now names its provider in a short code (`CC 5H`, `AGY WK`, `CDX PLUS WK`), the Limit picker groups limits by provider, and an option colors the bar or ring by provider. It also reads what T3 Code 0.1.15 reports, which is what makes Antigravity's limits appear: update T3 Code to 0.1.15 or later if your Antigravity limits are missing.
+
 ### Added
 
-- **Usage key: Use provider brand color** (per-key checkbox in key settings, off by default). Colors the bar or ring with the provider's brand color (e.g. Claude orange, Antigravity violet, Codex emerald) instead of pace colors, while keeping the white even-pace tick, pace text and grey stale state.
-- **Usage key: T3 Code 0.1.15 usage fields.** Handles `needsUsageAccess: true` (`Grant access in T3`) and HTTP quota sources (`quotaAccounts`) alongside CLIProxyAPI hubs.
+- **Usage key: Use provider brand color** (a checkbox in the key's settings, off by default). Colors the bar or ring with the provider's color (Claude orange, Antigravity violet, Codex emerald, …) instead of pace colors. The white even-pace tick, the pace text and the grey stale state stay as they are.
+- **Usage key: T3 Code 0.1.15's usage fields.** Limits from HTTP quota sources (`quotaAccounts`) are listed alongside CLIProxyAPI hubs, and a provider T3 Code hasn't been given usage access to says `Grant access in T3` instead of showing nothing.
 
 ### Changed
 
-- **Usage key: short provider codes and compact titles.** Keys now prefix every limit with a short provider code (`CC` for Claude Code, `AGY` for Antigravity, `CDX` for Codex, `OC`, `CUR`, `KRO`, etc., and `CDX PLUS` / `CDX PRO` for hub plans) and compact long model-group labels while keeping `5H` / `WK` period suffixes visible so windows from different subscriptions stay distinguishable at a glance.
-- **Usage key: grouped Limit picker.** Every provider now gets its own group in the settings picker (built-in providers as well as hub and HTTP quota accounts), and the picker refreshes live when usage data updates.
-- **CI:** Nightly and release workflows now run on Linux (`ubuntu-latest`) instead of macOS runners, avoiding GitHub macOS runner queue timeouts.
+- **Usage key: short provider codes and compact titles.** Every limit starts with a short provider code (`CC` for Claude Code, `AGY` for Antigravity, `CDX` for Codex, `OC` for OpenCode, `CUR`, `KRO`, …; hub accounts with a plan read `CDX PLUS` / `CDX PRO`). Long model-group names are shortened, and the `5H` / `WK` period stays visible at the end, so limits from different subscriptions can be told apart at a glance.
+- **Usage key: grouped Limit picker.** Each provider has its own heading in the picker (built-in providers, hub accounts and HTTP quota sources), and the picker refreshes while it is open when new usage data arrives.
+- **CI:** nightlies and releases build and test on Linux (`ubuntu-latest`) instead of macOS. GitHub's hosted macOS runners were too scarce to start them reliably. The plugin itself still runs only on macOS.
 
 ## [1.2.4] - 2026-12-08
 
@@ -137,7 +141,9 @@ First public release (manifest version 1.0.0.0). Repeated identical log lines fr
 - Credentials only go to a loopback origin; the T3 home must be an absolute path; the T3 CLI must be a regular file owned by you (or root) and not writable by others before it runs.
 - Log lines are redacted of anything that looks like a token. No telemetry.
 
-[Unreleased]: https://github.com/hsalazr/deck-for-t3code/compare/v1.2.3...HEAD
+[Unreleased]: https://github.com/hsalazr/deck-for-t3code/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/hsalazr/deck-for-t3code/compare/v1.2.4...v1.3.0
+[1.2.4]: https://github.com/hsalazr/deck-for-t3code/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/hsalazr/deck-for-t3code/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/hsalazr/deck-for-t3code/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/hsalazr/deck-for-t3code/compare/v1.2.0...v1.2.1

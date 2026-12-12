@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { checkSvg } from "./assets.test.ts";
+import { checkSvg } from "./svg-check.ts";
 import {
 	coreLayout,
 	cpuLevel,

@@ -51,6 +51,12 @@ test("metrics flatten providers and default to the plain weekly window", () => {
 test("usage tile shows used %, the pace marker and time to reset", () => {
 	const metric = { key: "k", provider: "Claude", driver: "claudeAgent", label: "Weekly · Fable", window: week(70, 3.5) };
 	const markup = renderUsageKey({ metric, pace: pace(metric.window, now), ok: true, loading: false });
+	// The pace tick sits on whole pixels, so seconds ticking by don't make the key look new to the deck.
+	for (const style of ["bar", "ring"] as const) {
+		const mid = week(70, 0.1003, { windowDurationMins: 300 }); // a 5-hour window: the tick creeps ~0.03 px per 5 s
+		const at = (t: number) => renderUsageKey({ metric: { ...metric, window: mid }, pace: pace(mid, t), ok: true, loading: false, style });
+		assert.equal(at(now + 5_000), at(now), style);
+	}
 	assert.ok(markup.includes(">70<"));
 	assert.ok(markup.includes("20% ahead"));
 	assert.ok(markup.includes(">CC WK FABLE<"));

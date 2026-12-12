@@ -90,6 +90,7 @@ export class ContextWatcher extends EventEmitter<{ change: []; log: [string] }> 
 	/** Threads on the deck right now. */
 	#wanted = new Map<string, WatchTarget>();
 	#interval: NodeJS.Timeout | undefined;
+	#running = false;
 	#soon: NodeJS.Timeout | undefined;
 	#busy = false;
 	/** Threads that left the watched set → when. Pruned after LINGER_MS. */
@@ -116,6 +117,19 @@ export class ContextWatcher extends EventEmitter<{ change: []; log: [string] }> 
 			if (!targets.has(id) && !this.#leftAt.has(id)) this.#leftAt.set(id, now);
 		}
 		this.#prune(now);
+		this.#syncInterval();
+	}
+
+	/** The 5 s clock only runs while something is on the deck to refetch. */
+	#syncInterval(): void {
+		if (!this.#running) return;
+		if (this.#wanted.size > 0) this.#interval ??= setInterval(() => void this.tick(), TICK_MS);
+		else if (this.#interval) {
+			clearInterval(this.#interval);
+			this.#interval = undefined;
+			clearTimeout(this.#soon);
+			this.#soon = undefined;
+		}
 	}
 
 	#prune(now: number): void {
@@ -136,11 +150,13 @@ export class ContextWatcher extends EventEmitter<{ change: []; log: [string] }> 
 	}
 
 	start(): void {
-		this.#interval ??= setInterval(() => void this.tick(), TICK_MS);
+		this.#running = true;
+		this.#syncInterval();
 		void this.tick();
 	}
 
 	stop(): void {
+		this.#running = false;
 		clearInterval(this.#interval);
 		clearTimeout(this.#soon);
 		this.#interval = undefined;

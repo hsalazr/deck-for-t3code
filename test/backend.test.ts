@@ -907,9 +907,8 @@ test("monitor: a root leaving the active list refreshes the newest roots before 
 	server.active = [summary("r", { status: "running" })];
 	server.recent = [summary("r", { status: "running" })];
 	await m.refresh(); // full
-	await settle(2100); // past "Refresh every" since that poll
 	server.calls.length = 0;
-	// A shell change drives an active-only poll (debounced).
+	// A shell change drives an active-only poll (debounced), past "Refresh every" since that poll.
 	setClock(T0 + 5_000);
 	server.active = [];
 	server.recent = [summary("r", { status: "completed" })];
@@ -924,10 +923,10 @@ test("monitor: a root leaving the active list refreshes the newest roots before 
 
 test("monitor: shell changes are debounced into one poll", async () => {
 	const shell = new FakeShell();
-	const { m, server } = await monitor({ shell });
+	const { m, server, setClock } = await monitor({ shell });
 	m.configure({ pollSeconds: 2 });
 	await m.refresh();
-	await settle(2100); // past "Refresh every", so the next change polls after the debounce only
+	setClock(T0 + 2_100); // past "Refresh every", so the next change polls after the debounce only
 	server.calls.length = 0;
 	for (let i = 0; i < 10; i++) shell.emit("change");
 	await settle(400);

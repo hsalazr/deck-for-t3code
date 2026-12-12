@@ -395,7 +395,7 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 	#request(delayMs: number): void {
 		if (!this.#running) return;
 		const delay = Math.max(0, delayMs);
-		const at = Date.now() + delay;
+		const at = this.#now() + delay;
 		if (this.#pollTimer && this.#pollAt <= at) return;
 		clearTimeout(this.#pollTimer);
 		this.#pollAt = at;
@@ -407,7 +407,7 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 
 	/** Least wait before a change-driven poll: the debounce, and "Refresh every" since the last poll. */
 	#gap(): number {
-		return Math.max(SHELL_DEBOUNCE_MS, this.#lastPollAt + this.#settings.pollSeconds * 1000 - Date.now());
+		return Math.max(SHELL_DEBOUNCE_MS, this.#lastPollAt + this.#settings.pollSeconds * 1000 - this.#now());
 	}
 
 	#onShellChange(): void {
@@ -440,7 +440,7 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 
 	async #runPoll(): Promise<void> {
 		const startedAt = this.#now();
-		this.#lastPollAt = Date.now();
+		this.#lastPollAt = this.#now();
 		try {
 			await this.#findHome();
 			const full = this.#needFull || startedAt - this.#lastFullAt >= FULL_POLL_MS - 100;

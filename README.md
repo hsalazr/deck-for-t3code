@@ -163,7 +163,7 @@ The key's **Tap** setting swaps the two. Set to *Open the most urgent thread*:
 
 ### T3 Threads page
 
-Every key is a Thread key except the top-left one, which is **Back**. Tap Back to return to your previous profile. Its chevron turns amber while something needs you or failed, and it says `+N more` when more threads exist than the page has keys.
+Every key is a Thread key except the top-left one, which is **Back**. Tap Back to return to your previous profile. Its chevron turns amber and a small `!` appears beside it while something needs you or failed, and it says `+N more` when more threads exist than the page has keys.
 
 ### Thread Actions page
 
@@ -216,7 +216,7 @@ This Mac, read from macOS rather than T3 Code, so the key works even while T3 Co
 - **Memory pressure:** memory in use, macOS's own pressure level (`normal`, `pressure`, `critical`) and swap once it's in use.
 - **Disk space:** share used, space free and disk size. Leave **Disk** blank for the startup disk, or give a folder (`/Volumes/Backup`, `~/Projects`) to show the disk that holds it.
 
-**Style:** *Detailed* (default) packs in the numbers above. *Glance* trades detail for size: a ring the size of the Usage key's, with the title on top and the number in the middle (CPU's ring split into its P and E parts), or, for Summary, three tall coloured columns with a big number on each.
+**Style:** *Detailed* (default) packs in the numbers above. Both looks mark the level with a shape as well as a colour: `●` normal, `▲` busy or under pressure, `■` maxed out or critical. *Glance* trades detail for size: a ring the size of the Usage key's, with the title on top and the number in the middle (CPU's ring split into its P and E parts), or, for Summary, three tall coloured columns with a big number on each, each with its level's shape.
 
 Tap for Activity Monitor; a Disk space key opens its folder in Finder instead.
 
@@ -309,8 +309,8 @@ Open any key's settings (Property Inspector). The status row at the top says whe
 - **Quick messages** (Thread key): see above.
 - **Show idle for:** how long idle threads stay on the deck after their last update. Active threads only, 1 hour, 4 hours, 8 hours (default), 1 day or 3 days.
 - **Highlight when:** a run finishes (solid green) or fails (blinking red); both on by default. Needs-input always blinks.
-- **Status label:** add a WORKING / DONE / NEEDS YOU word above the title (`AGENT ASKS` when a subagent is the one waiting).
-- **Thread keys:** *Detailed* (default: title, project, context %, status chips) or *Glance*, to read the deck from across your desk. In Glance, Thread keys are just the title in 26 px type (cut with "…" when it's too long), and colour and motion say the rest: amber blinks for needs you, red blinks for failed, solid green for done, a blue stroke running round the border while it works, a white one while only background work is left, a dashed border when a usage limit paused it. No icons, numbers, project name or context bar. The Overview key shows how many threads are in the most urgent state as one big number, then `/` and how many threads there are in all, smaller and fainter (`2/12`; two threads, one done: `1/2`), with what the big number counts (`NEED YOU`, `WORKING`…) small on top, in the same colours, without a spinner.
+- **Status label:** add a WORKING / DONE / NEEDS YOU word above the title (`AGENT ASKS` when a subagent is the one waiting). In the Glance look, which has no words, it adds the Detailed look's mark in the top-right corner instead: `!` needs you, `✕` failed, `✓` done, a turning arc while the agent works and a dashed ring while only background work is left, so Animation: Off needn't rely on colour alone. The title gives up its fourth line to make room.
+- **Thread keys:** *Detailed* (default: title, project, context %, status chips) or *Glance*, to read the deck from across your desk. In Glance, Thread keys are just the title in 26 px type (cut with "…" when it's too long), and colour and motion say the rest: amber blinks for needs you, red blinks for failed, solid green for done, a blue stroke running round the border while it works, a white one while only background work is left, a dashed border when a usage limit paused it. No icons, numbers, project name or context bar (unless you turn on **Status label**, above). The Overview key shows how many threads are in the most urgent state as one big number, then `/` and how many threads there are in all, smaller and fainter (`2/12`; two threads, one done: `1/2`), with what the big number counts (`NEED YOU`, `WORKING`…) small on top, in the same colours, without a spinner.
 - **Animation:** blink and spin, or steady colours.
 - **Snoozed:** show snoozed threads.
 - **Refresh every:** 2 (default), 5 or 10 seconds; see [below](#how-it-talks-to-t3-code).

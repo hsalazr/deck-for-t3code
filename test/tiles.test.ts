@@ -256,6 +256,34 @@ test("glance thread keys: only the title, big; colour and motion carry the state
 	for (const svg of [input, working, waiting, long, word, paused]) assert.ok(sizes(svg).every((n) => n === 26), `titles at 26 px: ${sizes(svg)}`);
 });
 
+test("glance thread keys with the Status label on: failed, needs you, done and background work differ by more than colour", () => {
+	const at = (extra: Partial<ThreadCard>, showLabel = true) =>
+		renderThreadKey({ card: card(extra), projectName: "acme-api", connection: ok, animation: "off", now: 0, style: "glance", showLabel });
+	const failed = at({ state: "failed", ownStatus: "failed" });
+	const input = at({ state: "input", ownStatus: "waiting" });
+	const done = at({ state: "done", ownStatus: "completed" });
+	// Animation off turns both blinkers into steady tinted keys, so only a mark can tell them apart for a colour-blind user.
+	assert.ok(failed.includes('id="glyph-failed"') && !failed.includes('id="glyph-input"'), "failed carries the cross");
+	assert.ok(input.includes('id="glyph-input"') && !input.includes('id="glyph-failed"'), "needs you carries the exclamation mark");
+	assert.ok(done.includes('id="glyph-done"'), "done carries the check");
+	const work = at({ state: "working", ownStatus: "running" });
+	const background = at({ state: "working", ownStatus: "completed", background: 1 });
+	assert.ok(work.includes('id="mark-working"') && !work.includes('id="mark-background"'), "working: a turning arc");
+	assert.ok(background.includes('id="mark-background"') && background.includes("stroke-dasharray") && !background.includes('id="mark-working"'), "background only: a dashed ring, not the agent's arc");
+	// The mark stays inside the corner the title leaves free: the title gives up its fourth line.
+	const long = at({ state: "failed", title: "Deploy staging stack for the quarterly release review now please" });
+	assert.equal((long.match(/<text /g) ?? []).length, 3, "three title lines beside the corner mark");
+	assert.equal((at({ state: "failed", title: "Deploy staging stack for the quarterly release review now please" }, false).match(/<text /g) ?? []).length, 4, "Status label off: four lines, as before");
+	// Off by default: the Glance look stays title only.
+	for (const svg of [at({ state: "failed" }, false), at({ state: "working" }, false)]) assert.ok(!svg.includes('id="glyph-') && !svg.includes('id="mark-'), "no mark without the Status label");
+});
+
+test("the Back key marks needing attention with a '!', not only an amber arrow", () => {
+	assert.ok(renderBackKey(true).includes('id="glyph-input"'), "attention: the same '!' disc as a needs-you thread");
+	assert.ok(renderBackKey(true, 12).includes('id="glyph-input"'), "also with the overflow count");
+	assert.ok(!renderBackKey(false).includes("glyph-"), "nothing to flag: the plain arrow");
+});
+
 test("glance thread keys schedule the orbit's steps, and paused ones don't tick", () => {
 	const working = card({ state: "working", ownStatus: "running" });
 	assert.equal(nextThreadFrame(working, "smooth", 1000, "glance"), 1050);

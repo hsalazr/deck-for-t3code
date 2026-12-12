@@ -5,7 +5,8 @@
 import { writeFileSync } from "node:fs";
 import type { GoalSummary, PullRequestStatus, ThreadCard } from "../src/model.ts";
 import { renderActionKey, renderBackKey, renderOverview, renderScheduledKey, renderThreadKey, renderUsageKey, type ActionKeyInput, type ScheduledKeyInput } from "../src/render.ts";
-import { renderDictateKey } from "../src/render.ts";
+import { renderDictateKey, renderMachineKey } from "../src/render.ts";
+import type { MachineSnapshot } from "../src/machine.ts";
 import type { ScheduledTask } from "../src/scheduled.ts";
 import { pace, type UsageWindow } from "../src/usage.ts";
 import type { Connection } from "../src/t3/monitor.ts";
@@ -105,6 +106,26 @@ const sections: [string, [string, string][]][] = [
 		["back, needs you", renderBackKey(true)],
 		["back +7", renderBackKey(false, 7)],
 		["back +12, needs you", renderBackKey(true, 12)],
+	]],
+	["Glance · status label, animation off", [
+		["needs you", thread(card("input", "Upgrade to Node 24"), "acme-docs", 0, { style: "glance", showLabel: true, animation: "off" })],
+		["failed", thread(card("failed", "Upgrade to Node 24"), "acme-docs", 0, { style: "glance", showLabel: true, animation: "off" })],
+		["done", thread(card("done", "Upgrade to Node 24"), "acme-docs", 0, { style: "glance", showLabel: true, animation: "off" })],
+		["working", thread(card("working", "Upgrade to Node 24"), "acme-docs", 0, { style: "glance", showLabel: true, animation: "off" })],
+		["background only", thread(card("working", "Upgrade to Node 24", { ownStatus: "completed", background: 1 }), "acme-docs", 0, { style: "glance", showLabel: true, animation: "off" })],
+		["long title", thread(card("failed", "Deploy staging stack for the quarterly release review"), "acme-docs", 0, { style: "glance", showLabel: true, animation: "off" })],
+		["failed, label off", thread(card("failed", "Upgrade to Node 24"), "acme-docs", 0, { style: "glance", showLabel: false, animation: "off" })],
+	]],
+	["Machine · pressure shapes", [
+		...(["ok", "busy", "high"] as const).flatMap((level) => {
+			const pressure = { ok: 1, busy: 2, high: 4 }[level] as 1 | 2 | 4;
+			const sample: MachineSnapshot = { at: 0, load: [1, 1, 1], cpu: undefined, memory: { freePercent: 24, pressure, totalBytes: 32 * 2 ** 30, swapUsedBytes: 0 }, disks: new Map([["/", { totalBytes: 494e9, freeBytes: 62e9 }]]) };
+			return [
+				[`memory glance · ${level}`, renderMachineKey({ stat: "memory", sample, path: "/", style: "glance" })],
+				[`summary glance · ${level}`, renderMachineKey({ stat: "summary", sample, path: "/", style: "glance" })],
+				[`summary detailed · ${level}`, renderMachineKey({ stat: "summary", sample, path: "/", style: "detailed" })],
+			] as [string, string][];
+		}),
 	]],
 	["Thread Actions", [
 		["header", act("header")],

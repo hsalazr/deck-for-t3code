@@ -110,7 +110,7 @@ const GLOBALS_HTML = `
     <div class="check"><input type="checkbox" data-global="flashOnDone" id="d"><label for="d">A run finishes (solid green, no blink)</label></div>
     <div class="check"><input type="checkbox" data-global="flashOnFailed" id="f"><label for="f">A run fails (blinks red)</label></div>
   </div></div>
-  <div class="row"><label>Status label</label><div class="check"><input type="checkbox" data-global="showLabels" id="sl"><label for="sl">Show WORKING / DONE / … above the title</label></div></div>
+  <div class="row"><label>Status label</label><div class="check"><input type="checkbox" data-global="showLabels" id="sl"><label for="sl">Show WORKING / DONE / … above the title (a ! ✕ ✓ mark in Glance)</label></div></div>
   <div class="row"><label>Thread keys</label><select data-global="threadStyle"><option value="detailed">Detailed: title, project, status</option><option value="glance">Glance: big state and title</option></select></div>
   <div class="row"><label>Animation</label><select data-global="animation"><option value="smooth">Blink and spin</option><option value="off">Off (steady colors)</option></select></div>
   <div class="row"><label>Snoozed</label><div class="check"><input type="checkbox" data-global="showSnoozed" id="s"><label for="s">Show snoozed threads</label></div></div>

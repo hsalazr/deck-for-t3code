@@ -8,7 +8,7 @@
  */
 import { isOpenPullRequest, isWorking, safeWebUrl, type CardState, type GoalSummary, type PullRequestStatus, type PullRequestSummary, type ThreadCard } from "./model.ts";
 import { coreLayout, cpuLevel, diskLevel, diskTitle, formatBytes, formatLoadShort, mainCluster, memoryLevel, usedPercent, type CpuStats, type DiskStats, type Level, type MachineSnapshot, type MachineStat, type MemoryStats } from "./machine.ts";
-import { formatDuration, providerBrandColor, providerCode, type EmptyState, type Pace, type UsageMetric } from "./usage.ts";
+import { formatDuration, providerBrandColor, providerCode, providerCodeParts, type EmptyState, type Pace, type UsageMetric } from "./usage.ts";
 import { displayVersion, pendingUpdates, type UpdatesSnapshot } from "./updates.ts";
 import { agoText, countdownText, nextAgoChange, nextCountdownChange, scheduleText, type ScheduledTask, type TaskPick } from "./scheduled.ts";
 import type { Connection } from "./t3/monitor.ts";
@@ -571,9 +571,11 @@ export function isOverviewAnimated(state: OverviewState, animation: AnimationMod
 }
 
 /** When the Overview tile next changes on its own (blink edge or spinner step). */
-export function nextOverviewFrame(state: OverviewState, animation: AnimationMode, now: number): number | undefined {
+export function nextOverviewFrame(state: OverviewState, animation: AnimationMode, now: number, style: KeyStyle = "detailed"): number | undefined {
 	if (!isOverviewAnimated(state, animation)) return undefined;
 	if (state === "failed" || state === "input") return nextFlashEdge(state, now);
+	// The glance tile draws no spinner, so a spinner step would repeat the same picture.
+	if (style === "glance") return undefined;
 	return nextBoundary(now, SPIN_STEP_MS);
 }
 
@@ -1113,6 +1115,13 @@ function shortenPeriod(part: string): string {
 	return s;
 }
 
+const WORD_ABBREVIATIONS: Record<string, string> = { ENTERPRISE: "ENT", STANDARD: "STD", PREMIUM: "PREM", BUSINESS: "BIZ" };
+
+const abbreviateWords = (s: string): string => s.replace(/[A-Z]+/g, (w) => WORD_ABBREVIATIONS[w] ?? w);
+
+/** "ENTERPRISE" → "ENT"; other long plan words keep their first four letters. */
+const shortenPlan = (plan: string): string => plan.replace(/[A-Z0-9]+/g, (w) => WORD_ABBREVIATIONS[w] ?? w.slice(0, 4));
+
 /**
  * Short header for a Usage key: `<CODE> <LABEL>`, e.g. `CC WEEKLY`,
  * `AGY GEMINI 5H`. Drops a duplicated provider prefix, removes filler words
@@ -1136,16 +1145,23 @@ export function usageTitle(metric: UsageMetric, maxPx = 120): string {
 	const joined = `${code} ${parts.join(" ")}`.toUpperCase();
 	if (fitsTitle(joined, maxPx)) return joined;
 
-	const last = parts.at(-1)?.toUpperCase() ?? "";
-	if (parts.length >= 2 && /^(5H|WK|MO|1D|\d+[HDW])$/.test(last)) {
-		const head = parts.slice(0, -1).join(" ").toUpperCase();
-		const prefix = `${code} `;
+	// Still too long: keep the provider code and the period (5H / WK) whole, shorten the plan first, then the model group.
+	const { code: base, plan } = providerCodeParts(metric);
+	const short = plan ? `${base} ${shortenPlan(plan)}` : base;
+	const abbreviated = parts.map((p) => abbreviateWords(p.toUpperCase()));
+	const retried = `${short} ${abbreviated.join(" ")}`;
+	if (fitsTitle(retried, maxPx)) return retried;
+
+	const last = abbreviated.at(-1) ?? "";
+	if (abbreviated.length >= 2 && /^(5H|WK|MO|1D|\d+[HDW])$/.test(last)) {
+		const head = abbreviated.slice(0, -1).join(" ");
+		const prefix = `${short} `;
 		const suffix = ` ${last}`;
 		const room = titleUnits(maxPx) - textWidth(prefix) - textWidth(suffix);
-		if (room >= 3) {
-			const cut = truncate(head, room).replace(/[/·\- ]+…$/, "…");
-			return `${prefix}${cut}${suffix}`;
-		}
+		const cut = room >= 3 ? truncate(head, room).replace(/[/·\- ]+…$/, "…") : "";
+		if (cut.length >= 3 || cut === head) return `${prefix}${cut}${suffix}`;
+		// No room for even a clipped model group: the code, plan and period still say which window this is.
+		if (fitsTitle(`${short}${suffix}`, maxPx)) return `${short}${suffix}`;
 	}
 	return fit(joined, maxPx, 14, 0.3);
 }
@@ -1185,8 +1201,9 @@ export function renderUsageKey(input: UsageKeyInput): string {
 	const fillWidth = Math.max(used > 0 ? 4 : 0, (width * Math.min(100, pace.used)) / 100);
 	if (fillWidth > 0) parts.push(`<rect x="${x0}" y="${y}" width="${fillWidth.toFixed(1)}" height="10" rx="5" fill="${stale ? STALE_FILL : fill}"/>`);
 	if (pace.elapsed !== null) {
-		const mx = x0 + (width * pace.elapsed) / 100;
-		parts.push(`<rect x="${(mx - 1.5).toFixed(1)}" y="${y - 5}" width="3" height="20" rx="1.5" fill="${WHITE}"/>`);
+		// Whole pixels: a fractional position changes every few seconds and would re-send an identical-looking key.
+		const mx = Math.round(x0 + (width * pace.elapsed) / 100);
+		parts.push(`<rect x="${mx - 1.5}" y="${y - 5}" width="3" height="20" rx="1.5" fill="${WHITE}"/>`);
 	}
 
 	// Pace line. Stale numbers can't say much about pace, so it says "stale" instead.
@@ -1597,7 +1614,7 @@ function renderUsageRing(metric: UsageMetric, p: Pace, stale: boolean, tickets?:
 		const deg = (360 * p.elapsed) / 100;
 		const inner = polar(deg, RING.r - RING.width / 2 - 3);
 		const outer = polar(deg, RING.r + RING.width / 2 + 3);
-		parts.push(`<line x1="${inner.x.toFixed(1)}" y1="${inner.y.toFixed(1)}" x2="${outer.x.toFixed(1)}" y2="${outer.y.toFixed(1)}" stroke="${WHITE}" stroke-width="3" stroke-linecap="round"/>`);
+		parts.push(`<line x1="${Math.round(inner.x)}" y1="${Math.round(inner.y)}" x2="${Math.round(outer.x)}" y2="${Math.round(outer.y)}" stroke="${WHITE}" stroke-width="3" stroke-linecap="round"/>`);
 	}
 
 	const used = Math.round(p.used);

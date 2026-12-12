@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-12
+
+Fixes from a review of 1.3.0: Stop only interrupts the run you pressed it for, a new Usage key says when T3 Code needs usage access, and long plan names no longer hide `5H` / `WK`. The plugin also redraws less and the test suite runs about 4 s faster.
+
+### Fixed
+
+- **Stop interrupts only the run you pressed it for.** If that turn ended and another started during the 0.8 s hold, Stop used to interrupt the new one. Now the key flashes a warning and stops nothing.
+- **Usage key: a new key says `Grant access in T3`.** A key with no limit picked said "No usage data" when the only provider was waiting for usage access, and waiting never fixed it. The key now gives the reason, and the key settings say "Allow usage access in T3 Code, then press this key to refresh."
+- **Usage key: long plan names keep the period visible.** A title like `CDX ENTERPRI…` now reads `CDX ENT WK`. When a title doesn't fit, the provider code and `5H` / `WK` stay, the plan is shortened (`ENTERPRISE` → `ENT`), then the model group.
+- **Usage key: the Limit picker names the provider when closed.** Each limit starts with its provider code (`CC · Weekly (42%)`), so the closed picker no longer shows only `Weekly (42%)`.
+
+### Changed
+
+- Fewer redraws sent to the Stream Deck: the Overview key in the Glance look no longer redraws every 300 ms while threads run (it has no spinner), and the Usage key's even-pace tick moves in whole pixels, so the key isn't re-sent every few seconds with no visible change. Usage data changes and key-setting changes redraw only the keys they affect.
+- Timers stop when nothing needs them: the Usage refresh timer once the last Usage key is gone, and the thread context watcher when no thread is on the deck.
+- Tests: two tests that waited 2.1 s of real time use the injected clock, and the asset checks no longer run four times per `npm test`. The suite takes about 1.4 s instead of 5.6 s.
+
 ## [1.3.0] - 2026-12-12
 
 The Usage key for people who run several providers. Each limit now names its provider in a short code (`CC 5H`, `AGY WK`, `CDX PLUS WK`), the Limit picker groups limits by provider, and an option colors the bar or ring by provider. It also reads what T3 Code 0.1.15 reports, which is what makes Antigravity's limits appear: update T3 Code to 0.1.15 or later if your Antigravity limits are missing.
@@ -141,7 +158,8 @@ First public release (manifest version 1.0.0.0). Repeated identical log lines fr
 - Credentials only go to a loopback origin; the T3 home must be an absolute path; the T3 CLI must be a regular file owned by you (or root) and not writable by others before it runs.
 - Log lines are redacted of anything that looks like a token. No telemetry.
 
-[Unreleased]: https://github.com/hsalazr/deck-for-t3code/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/hsalazr/deck-for-t3code/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/hsalazr/deck-for-t3code/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/hsalazr/deck-for-t3code/compare/v1.2.4...v1.3.0
 [1.2.4]: https://github.com/hsalazr/deck-for-t3code/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/hsalazr/deck-for-t3code/compare/v1.2.2...v1.2.3

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { ThreadCard } from "../src/model.ts";
-import { SPINNER_LEFT, nextThreadFrame, sanitize, renderActionKey, renderBackKey, renderOverview, renderThreadKey, renderUsageKey, textWidth, truncate, wrap, wrapWidths } from "../src/render.ts";
+import { SPINNER_LEFT, nextOverviewFrame, nextThreadFrame, sanitize, renderActionKey, renderBackKey, renderOverview, renderThreadKey, renderUsageKey, textWidth, truncate, wrap, wrapWidths } from "../src/render.ts";
 import { pace } from "../src/usage.ts";
 import { tomorrowAt9 } from "../src/t3/commands.ts";
 import { contextOf } from "../src/t3/context-watcher.ts";
@@ -295,6 +295,8 @@ test("glance overview: the most urgent count big, then / all threads, smaller an
 	assert.ok(ov(counts({ failed: 1, input: 2 })).includes(">FAILED<"), "failed first");
 	const working = ov(counts({ working: 12, background: 3, idle: 4 }), 300);
 	assert.ok(working.includes(">WORKING<") && working.includes(">9<") && working.includes(">/16<") && !working.includes("rotate("), "no spinner");
+	assert.equal(nextOverviewFrame("working", "smooth", 300, "glance"), undefined, "so no spinner frames are scheduled");
+	assert.ok(nextOverviewFrame("working", "smooth", 300) !== undefined, "the detailed tile still spins");
 	assert.ok(ov(counts({ working: 2, background: 2, idle: 5 })).includes(">WAITING<"));
 	const idle = ov(counts({ idle: 6 }));
 	assert.ok(idle.includes(">IDLE<") && /text-anchor="middle">6</.test(idle) && !idle.includes(">/"), "all of them: just the count, centred");

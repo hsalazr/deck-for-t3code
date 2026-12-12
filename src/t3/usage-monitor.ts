@@ -83,6 +83,7 @@ export class UsageMonitor extends EventEmitter<{ change: [UsageSnapshot]; log: [
 		if (wanted === this.#wanted) return;
 		this.#wanted = wanted;
 		if (wanted) this.refresh();
+		else clearTimeout(this.#timer);
 	}
 
 	start(): void {

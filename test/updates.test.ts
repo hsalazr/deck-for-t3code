@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { checkSvg } from "./assets.test.ts";
+import { checkSvg } from "./svg-check.ts";
 import { MIN_FONT_PX, renderUpdatesKey } from "../src/render.ts";
 import { UpdatesMonitor, type UpdatesSource } from "../src/t3/updates-monitor.ts";
 import { channelOf, compareVersions, displayVersion, pendingUpdates, providerUpdates, serverVersionOf, t3Update, type UpdatesSnapshot } from "../src/updates.ts";

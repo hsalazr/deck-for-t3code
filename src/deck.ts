@@ -42,7 +42,7 @@ import type { UpdatesMonitor } from "./t3/updates-monitor.ts";
 import type { ScheduledMonitor } from "./t3/scheduled-monitor.ts";
 import { canRunNow, LOADING, pickTask, scheduleText, type ScheduledTask } from "./scheduled.ts";
 import { MachineMonitor, machineStatOf, normalizeDiskPath, type MachineStat } from "./machine.ts";
-import { defaultMetric, emptyState, hubDescription, metricsOf, pace, pickMetric } from "./usage.ts";
+import { defaultMetric, emptyState, hubDescription, metricsOf, pace, pickMetric, providerCode } from "./usage.ts";
 import { pendingUpdates } from "./updates.ts";
 
 export { DEFAULT_MESSAGES } from "./model.ts";
@@ -137,6 +137,8 @@ interface KeyEntry {
 	downThreadId?: string;
 	/** Scheduled keys: the task shown at key-down. "Whichever runs next" can change task while the key is held. */
 	downTaskId?: string;
+	/** The focused thread's run when a Stop key went down; the hold stops only that run. */
+	downRunId?: string;
 	/** This press can fire a hold action (overview, or an enabled hold-to-confirm action). */
 	holdable?: boolean;
 	/** Fires the hold action while the key is still down. */
@@ -209,7 +211,7 @@ export class Deck {
 		this.#scheduled = scheduled;
 		this.#host = host;
 		monitor.on("change", () => this.#relayout());
-		usage.on("change", () => this.#render());
+		usage.on("change", () => this.#render((e) => e.kind === "usage"));
 		machine.on("change", () => this.#render((e) => e.kind === "machine"));
 		updates?.on("change", () => this.#render((e) => e.kind === "updates"));
 		scheduled?.on("change", () => this.#render((e) => e.kind === "scheduled"));
@@ -275,7 +277,7 @@ export class Deck {
 		if (!entry) return;
 		entry.settings = settings;
 		if (entry.kind === "machine") this.#syncMachine();
-		this.#render();
+		this.#render((e) => e === entry);
 	}
 
 	/**
@@ -283,11 +285,12 @@ export class Deck {
 	 * carry `account` (hub label, email or account name, plan): the only place an
 	 * email is shown, never on a key. `defaultKey` is what a key with no pick shows.
 	 */
-	usageMetrics(): { key: string; label: string; provider: string; used: number; account?: string; tickets?: number }[] {
+	usageMetrics(): { key: string; label: string; provider: string; code: string; used: number; account?: string; tickets?: number }[] {
 		return metricsOf(this.#usage.snapshot.providers).map((m) => ({
 			key: m.key,
 			label: m.label,
 			provider: m.provider,
+			code: providerCode(m),
 			used: Math.round(m.window.usedPercent),
 			...(m.hub ? { account: hubDescription(m.hub) } : {}),
 			...(m.credits ? { tickets: m.credits.count } : {}),
@@ -297,6 +300,12 @@ export class Deck {
 	/** The key a Usage key with no pick shows, so the picker can name it. */
 	usageDefaultKey(): string | undefined {
 		return defaultMetric(metricsOf(this.#usage.snapshot.providers))?.key;
+	}
+
+	/** True when no limit is reported and a provider says T3 needs usage access, so the picker can say what to do. */
+	usageNeedsAccess(): boolean {
+		const providers = this.#usage.snapshot.providers;
+		return metricsOf(providers).length === 0 && providers.some((p) => p.unavailable?.reason === "needsAccess");
 	}
 
 	/** Tasks T3 reports, for the Scheduled key picker. Titles and schedules only: prompts are never read. */
@@ -340,6 +349,7 @@ export class Deck {
 		entry.downAt = Date.now();
 		entry.downThreadId = this.#shown.get(id);
 		entry.downTaskId = entry.kind === "scheduled" ? this.#scheduledTask(entry)?.id : undefined;
+		entry.downRunId = entry.kind !== "scheduled" && entry.settings.action === "stop" ? this.#focused(entry)?.activeRunId : undefined;
 		entry.held = false;
 		entry.holdable = this.#canHold(entry);
 		if (entry.holdable) {
@@ -369,6 +379,7 @@ export class Deck {
 		entry.downAt = undefined;
 		entry.downThreadId = undefined;
 		entry.downTaskId = undefined;
+		entry.downRunId = undefined;
 		entry.held = false;
 		entry.holdable = false;
 		this.#render((e) => e === entry);
@@ -475,6 +486,8 @@ export class Deck {
 			case "stop": {
 				const runId = card.activeRunId;
 				if (!runId) return; // finished meanwhile; the key already says "Nothing running"
+				// A different run (or thread) than the one pressed: never interrupt work the user didn't aim at.
+				if (runId !== entry.downRunId) return entry.action.showAlert();
 				await this.#run(entry, () => this.#commands.stop(card.threadId, runId));
 				return;
 			}
@@ -847,7 +860,7 @@ export class Deck {
 					? cue
 						? progressFrame(entry.downAt!, now)
 						: entry.downAt! + HOLD_CUE_MS
-					: earliest(nextOverviewFrame(overviewState(counts), animation, now), releasable && !armed ? entry.downAt! + LONG_PRESS_MS : undefined);
+					: earliest(nextOverviewFrame(overviewState(counts), animation, now, this.#threadStyle), releasable && !armed ? entry.downAt! + LONG_PRESS_MS : undefined);
 				return { markup, next };
 			}
 			case "action": {

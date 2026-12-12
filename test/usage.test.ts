@@ -51,6 +51,12 @@ test("metrics flatten providers and default to the plain weekly window", () => {
 test("usage tile shows used %, the pace marker and time to reset", () => {
 	const metric = { key: "k", provider: "Claude", driver: "claudeAgent", label: "Weekly · Fable", window: week(70, 3.5) };
 	const markup = renderUsageKey({ metric, pace: pace(metric.window, now), ok: true, loading: false });
+	// The pace tick sits on whole pixels, so seconds ticking by don't make the key look new to the deck.
+	for (const style of ["bar", "ring"] as const) {
+		const mid = week(70, 0.1003, { windowDurationMins: 300 }); // a 5-hour window: the tick creeps ~0.03 px per 5 s
+		const at = (t: number) => renderUsageKey({ metric: { ...metric, window: mid }, pace: pace(mid, t), ok: true, loading: false, style });
+		assert.equal(at(now + 5_000), at(now), style);
+	}
 	assert.ok(markup.includes(">70<"));
 	assert.ok(markup.includes("20% ahead"));
 	assert.ok(markup.includes(">CC WK FABLE<"));
@@ -79,6 +85,15 @@ test("short provider codes and compact titles keep multi-provider windows distin
 	assert.ok(fiveH.startsWith("AGY ") && fiveH.endsWith(" 5H"), fiveH);
 	assert.ok(weekly.startsWith("AGY ") && weekly.endsWith(" WK"), weekly);
 	assert.notEqual(fiveH, weekly);
+	// A long hub plan shrinks before the period does: 5H and WK stay readable and distinct.
+	const hub = (plan: string): Partial<UsageMetric> => ({ driver: "codex", hub: { sourceId: "h", hubLabel: "H", driver: "Codex", driverId: "codex", plan, name: "a" } });
+	assert.equal(usageTitle(m("Codex Enterprise", "Codex Enterprise · Weekly", hub("Enterprise"))), "CDX ENT WK");
+	assert.equal(usageTitle(m("Codex Plus", "Codex Plus · Standard Models · 5-hour", hub("Plus"))), "CDX PLUS 5H", "no room for the model group: code, plan and period stay");
+	assert.equal(usageTitle(m("Codex Plus", "Codex Plus · Standard Models · Weekly", hub("Plus"))), "CDX PLUS WK");
+	assert.equal(usageTitle(m("Codex Plus", "Codex Plus · Standard Models · 5-hour", hub("Plus")), 144), "CDX PLUS STD 5H");
+	assert.equal(usageTitle(m("Codex Plus", "Codex Plus · Standard Models · Weekly", hub("Plus")), 144), "CDX PLUS STD WK");
+	assert.equal(usageTitle(m("Codex Enterprise", "Codex Enterprise · Standard Models · 5-hour", hub("Enterprise"))), "CDX ENT ST… 5H");
+	assert.equal(usageTitle(m("Codex Enterprise", "Codex Enterprise · Standard Models · Weekly", hub("Enterprise"))), "CDX ENT WK");
 });
 
 test("provider brand color mode colors the bar and ring by provider while keeping stale grey", () => {
@@ -311,7 +326,14 @@ test("empty states: why a key's limit isn't there", () => {
 	assert.deepEqual(emptyState(all, hubs, "codex:weekly"), { name: "Codex", text: "No limits reported" });
 	assert.deepEqual(emptyState(all, hubs, "claudeAgent:gone"), { name: "Claude", text: "Limit not reported" });
 	assert.equal(emptyState(all, hubs, "nobody:weekly"), undefined);
-	assert.equal(emptyState(all, hubs, undefined), undefined);
+	assert.equal(emptyState(all, hubs, undefined), undefined, "no key and a provider with limits: nothing to explain");
+	const fresh = parseProviders({
+		providers: [
+			{ instanceId: "codex", driver: "codex", usageLimits: { windows: [] } },
+			{ instanceId: "opencode", driver: "opencode", displayName: "OpenCode", usageLimits: { windows: [], needsUsageAccess: true } },
+		],
+	});
+	assert.deepEqual(emptyState(fresh, hubs, undefined), { name: "OpenCode", text: "Grant access in T3" }, "a fresh key says the provider needs access");
 	// A hub that failed: its accounts are gone, the key says so under the hub's name.
 	assert.deepEqual(emptyState(all, hubs, hubKey("old-hub", "x.json") + ":primary"), { name: "Old Hub", text: "Hub unavailable" });
 	assert.equal(emptyState(all, hubs, hubKey("acme-hub", "gone.json") + ":primary"), undefined, "a healthy hub without that account: generic");

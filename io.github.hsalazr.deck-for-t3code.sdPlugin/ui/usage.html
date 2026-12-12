@@ -7,6 +7,7 @@
   <div class="row"><label>Style</label><select id="style"><option value="bar">Bar, pace and reset time</option><option value="ring">Ring (one segment per day or hour)</option></select></div>
   <div class="row"><label>Color</label><div class="check"><input type="checkbox" id="providerColor"><label for="providerColor">Use provider brand color</label></div></div>
   <div class="hint">By default the bar or ring uses pace colors (green under, blue on pace, amber ahead, red near the cap). Check <b>Use provider brand color</b> to color it by provider (e.g. Claude orange, Antigravity violet) so keys for different subscriptions stand apart at a glance. Keys use short provider codes (<code>CC</code>, <code>AGY</code>, <code>CDX</code>…). Accounts served through a hub (CLIProxyAPI) or HTTP quota source are grouped under their source and account. A ticket mark with a number means banked reset tickets: the plugin only shows them; redeem one in T3 Code. T3 Code on a Mac doesn't report tickets for a Claude account signed in here, so that one shows none. The white tick marks even pace: how much of the window has passed. Press the key to refresh.</div>
+  <div class="hint" id="access" style="display:none">Allow usage access in T3 Code, then press this key to refresh.</div>
   <div id="globals"></div>
   <script src="common.js"></script>
   <script>
@@ -15,16 +16,19 @@
     const providerColor = document.getElementById("providerColor");
     let metrics = [];
     let defaultKey = null;
+    let needsAccess = false;
     function render() {
       const saved = PI.settings.metric;
       select.innerHTML = "";
+      document.getElementById("access").style.display = needsAccess && metrics.length === 0 ? "" : "none";
       if (metrics.length === 0) { select.append(new Option("No usage data from T3 yet", "")); select.disabled = true; return; }
       // The plugin says which limit a key with no pick shows (Claude's weekly window, else another provider's weekly one).
       const fallback = metrics.find((m) => m.key === defaultKey) ?? metrics[0];
       const fallbackLabel = fallback.provider ? `${fallback.provider} · ${fallback.label}` : fallback.label;
       select.append(new Option(`Default (${fallbackLabel})`, ""));
       const tickets = (m) => (m.tickets ? " · " + m.tickets + (m.tickets === 1 ? " reset ticket" : " reset tickets") : "");
-      const text = (m) => m.label + "  (" + m.used + "%)" + tickets(m);
+      // The closed picker shows only this text, so lead with the same short provider code the key shows.
+      const text = (m) => (m.code ? m.code + " · " : "") + m.label + "  (" + m.used + "%)" + tickets(m);
       // Group limits by provider (for T3's own providers) or by hub/account description.
       const groups = new Map();
       for (const m of metrics) {
@@ -48,6 +52,7 @@
     PI.on("metrics", (msg) => {
       metrics = msg.metrics ?? [];
       defaultKey = msg.defaultKey ?? null;
+      needsAccess = msg.needsAccess === true;
       render();
       if (metrics.length > 0) { clearInterval(poll); poll = undefined; }
     });

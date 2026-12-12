@@ -159,13 +159,13 @@ test("readServerOrigin: missing runtime file maps to not-installed or not-runnin
 	// A custom home that doesn't exist says so.
 	await rejectsWith(
 		readServerOrigin({ ...missing, custom: true }, { appInstalled: installed }),
-		(e) => reasonOf(e) === "not-installed" && /does not exist/.test((e as Error).message),
+		(e) => reasonOf(e) === "bad-home" && /does not exist/.test((e as Error).message),
 	);
 });
 
 // ---------------------------------------------------------------- T3 home and CLI (item 4)
 
-test("T3 home: ~ expands, relative paths are rejected as not-installed, no t3Cli override", async () => {
+test("T3 home: ~ expands, relative paths are rejected as bad-home, no t3Cli override", async () => {
 	const home = locate({ t3Home: "~/somewhere" }, {});
 	assert.equal(home.home, path.join(os.homedir(), "somewhere"));
 	assert.equal(home.cli, path.join(os.homedir(), "somewhere", "bin", "t3"));
@@ -175,7 +175,7 @@ test("T3 home: ~ expands, relative paths are rejected as not-installed, no t3Cli
 	// The old hidden t3Cli setting is ignored.
 	assert.equal(locate({ t3Cli: "/tmp/evil" } as { t3Home?: string }, {}).cli, path.join(os.homedir(), ".t3", "bin", "t3"));
 	for (const relative of ["t3", "./t3", "~other/.t3"]) {
-		await rejectsWith(readServerOrigin(locate({ t3Home: relative }, {})), (e) => reasonOf(e) === "not-installed" && /absolute/.test((e as Error).message));
+		await rejectsWith(readServerOrigin(locate({ t3Home: relative }, {})), (e) => reasonOf(e) === "bad-home" && /absolute/.test((e as Error).message));
 	}
 });
 
@@ -533,6 +533,7 @@ test("signing out while a mint is running doesn't keep the new token", async () 
 
 test("connectionFor maps failures to reasons", () => {
 	assert.deepEqual(connectionFor(new T3Error("not-installed", "x")), { kind: "offline", detail: "x", reason: "not-installed" });
+	assert.deepEqual(connectionFor(new T3Error("bad-home", "x")), { kind: "offline", detail: "x", reason: "bad-home" });
 	assert.deepEqual(connectionFor(new T3Error("not-running", "x")), { kind: "offline", detail: "x", reason: "not-running" });
 	assert.deepEqual(connectionFor(new T3Error("cli-missing", "x")), { kind: "error", detail: "x", reason: "cli-missing" });
 	assert.deepEqual(connectionFor(new T3Error("sign-in-failed", "x")), { kind: "error", detail: "x", reason: "sign-in-failed" });

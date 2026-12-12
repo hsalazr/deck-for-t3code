@@ -114,7 +114,7 @@
 			"Name": "Scheduled",
 			"UUID": "io.github.hsalazr.deck-for-t3code.scheduled",
 			"Icon": "imgs/actions/scheduled/icon",
-			"Tooltip": "One T3 Code scheduled task: when it runs next, how its last run went. Tap to open its thread; hold 0.8 s to run it now (needs Enable thread actions).",
+			"Tooltip": "One T3 Code scheduled task: when it runs next, how its last run went. Tap to open its thread; hold 0.8 s to run it now (needs Enable thread actions and scheduled runs).",
 			"PropertyInspectorPath": "ui/scheduled.html",
 			"Controllers": [
 				"Keypad"

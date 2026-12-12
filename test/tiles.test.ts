@@ -226,6 +226,7 @@ test("offline wording names the fix", () => {
 	const key = (reason?: string, kind: "offline" | "error" = "offline") =>
 		renderThreadKey({ card: undefined, projectName: "", connection: { kind, detail: "", reason: reason as never }, animation: "off", now: 0 });
 	assert.ok(key("not-installed").includes(">Install T3<"));
+	assert.ok(key("bad-home").includes("Check T3"));
 	assert.ok(key("not-running").includes(">Open T3 Code<"));
 	assert.ok(key("cli-missing").includes(">T3 CLI<"));
 	assert.ok(key("sign-in-failed", "error").includes(">Sign-in failed<"));

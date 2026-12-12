@@ -551,7 +551,7 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 		if (this.#failures > 0) {
 			const c = this.snapshot.connection;
 			// Missing files are cheap to check; anything that talks to T3 or the CLI backs off.
-			const cheap = (c.kind === "offline" || c.kind === "error") && (c.reason === "not-running" || c.reason === "not-installed" || c.reason === "signed-out");
+			const cheap = (c.kind === "offline" || c.kind === "error") && (c.reason === "not-running" || c.reason === "not-installed" || c.reason === "bad-home" || c.reason === "signed-out");
 			this.#request(cheap ? RETRY_MIN_MS : Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** (this.#failures - 1)));
 		} else {
 			const fullIn = Math.max(0, this.#lastFullAt + FULL_POLL_MS - this.#now());

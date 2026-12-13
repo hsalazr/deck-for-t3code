@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, test } from "node:test";
+import { after, test, type TestContext } from "node:test";
 
 import type { ThreadSummary } from "../src/model.ts";
 import { isBackgroundOnly } from "../src/render.ts";
@@ -36,6 +36,8 @@ import {
 	reparent,
 	SEEN_TTL_MS,
 	shouldSeed,
+	STANDBY_CHECK_MS,
+	STANDBY_GRACE_MS,
 	threadListOf,
 	type ContextSource,
 	type MonitorOptions,
@@ -978,8 +980,16 @@ class FakeShell extends EventEmitter implements ShellSource {
 		return this.connected ? this.state.rootOf(id) : undefined;
 	}
 	restarts = 0;
+	/** Each setWanted() the monitor made (standby closes the stream; the test connects it again). */
+	wanted: boolean[] = [];
 	kick() {
 		this.kicks++;
+	}
+	setWanted(on: boolean) {
+		this.wanted.push(on);
+		if (on) return;
+		this.connected = false;
+		this.emit("change");
 	}
 	restart() {
 		this.restarts++;
@@ -1004,7 +1014,7 @@ after(() => {
 	for (const m of monitors) m.stop();
 });
 
-async function monitor(opts: { shell?: FakeShell; discoverHome?: MonitorOptions["discoverHome"]; beforeStart?: (m: Monitor) => void } = {}) {
+async function monitor(opts: { shell?: FakeShell; discoverHome?: MonitorOptions["discoverHome"]; beforeStart?: (m: Monitor) => void; standby?: boolean; origins?: ServerOrigins } = {}) {
 	let clock = T0;
 	const server = { active: [] as ThreadSummary[], recent: [] as ThreadSummary[], calls: [] as Record<string, unknown>[], fail: undefined as Error | undefined };
 	const { tokens } = await store();
@@ -1019,6 +1029,8 @@ async function monitor(opts: { shell?: FakeShell; discoverHome?: MonitorOptions[
 			return { threads: list, nextCursor: null, total: list.length };
 		},
 		...(opts.discoverHome ? { discoverHome: opts.discoverHome } : {}),
+		...(opts.standby ? { standby: true } : {}),
+		...(opts.origins ? { origins: opts.origins } : {}),
 	});
 	monitors.push(m);
 	if (opts.shell) m.attachShell(opts.shell);
@@ -1206,7 +1218,7 @@ test("monitor: failures carry reasons; recovery kicks the shell stream", async (
 	assert.equal(m.snapshot.connection.kind, "ok");
 	assert.ok(shell.kicks > kicks);
 	const status = await m.status();
-	assert.deepEqual(status, { connection: "ok", reason: null, detail: null, actionsTokenPresent: false, signedOut: false });
+	assert.deepEqual(status, { connection: "ok", reason: null, detail: null, actionsTokenPresent: false, signedOut: false, standby: false });
 	m.stop();
 });
 
@@ -1273,6 +1285,196 @@ test("monitor: setDeckThreads hands exactly those threads to the context watcher
 	assert.deepEqual([...context.targets.keys()], ["a", "w"]);
 	assert.deepEqual(context.targets.get("a"), { runKey: "a-run|completed", completedAt: T0 - 1000, working: false });
 	assert.equal(context.targets.get("w")?.working, true);
+	m.stop();
+});
+
+// ---------------------------------------------------------------- standby: no key shows threads
+
+/** Moves mocked timers on in steps, letting the monitor's promise chains run in between. */
+async function advance(t: TestContext, ms: number, step = 250): Promise<void> {
+	for (let done = 0; done < ms; done += step) {
+		t.mock.timers.tick(Math.min(step, ms - done));
+		await drain();
+	}
+}
+
+/** T3's server as the runtime file and its pid say: no request is made to find out. */
+function presence(): { running: boolean; origins: ServerOrigins } {
+	const t3 = { running: true };
+	const origins = new ServerOrigins({
+		read: async () => {
+			if (!t3.running) throw new T3Error("not-running", "T3 Code is not running (no server-runtime.json).");
+			return { origin: "http://127.0.0.1:3773", pid: 4242 };
+		},
+		alive: () => t3.running,
+	});
+	return Object.assign(t3, { origins });
+}
+
+test("monitor on standby: a run that ended while no key showed threads lights up when keys come back; older results and runs opened in T3 meanwhile don't", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const shell = new FakeShell();
+	const { m, server, setClock } = await monitor({ shell, origins: presence().origins });
+	server.recent = [summary("old")];
+	server.active = [summary("ends", { status: "running" }), summary("opened", { status: "running" })];
+	await m.refresh();
+	m.setWanted(false);
+	await advance(t, STANDBY_GRACE_MS);
+	assert.equal(m.standby, true);
+
+	// An hour away: both runs end and one is opened in T3; a thread never listed before ends too.
+	setClock(T0 + 3600_000);
+	const ended = new Date(T0 + 1800_000).toISOString();
+	server.active = [];
+	server.recent = [
+		summary("old"),
+		summary("ends", { updatedAt: ended }),
+		summary("opened", { updatedAt: ended }),
+		summary("new", { updatedAt: ended }),
+		summary("before-start", { updatedAt: new Date(T0 - 60_000).toISOString() }),
+	];
+
+	m.setWanted(true);
+	shell.put({ id: "opened", latestRunId: "opened-run", latestRunCompletedAt: ended, lastVisitedAt: new Date(T0 + 2000_000).toISOString() });
+	shell.connected = true;
+	shell.emit("change");
+	await advance(t, 500);
+	assert.equal(stateOf(m, "ends"), "done", "ended during standby");
+	assert.equal(stateOf(m, "new"), "done", "first listed after standby, ended after the plugin started");
+	assert.equal(stateOf(m, "opened"), "idle", "opened in T3 after it ended");
+	assert.equal(stateOf(m, "old"), "idle");
+	assert.equal(stateOf(m, "before-start"), "idle", "ended before the plugin started");
+	m.stop();
+});
+
+test("monitor started on standby: its first poll, when a thread key appears, still lights up runs that ended since the plugin started", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const { m, server, setClock } = await monitor({ standby: true, origins: presence().origins });
+	server.recent = [summary("before-start", { updatedAt: new Date(T0 - 60_000).toISOString() }), summary("since-start", { updatedAt: new Date(T0 + 600_000).toISOString() })];
+	setClock(T0 + 3600_000);
+	await advance(t, 60_000);
+	assert.equal(server.calls.length, 0, "nothing polled before a key shows threads");
+	m.setWanted(true);
+	await advance(t, 250);
+	assert.equal(stateOf(m, "since-start"), "done");
+	assert.equal(stateOf(m, "before-start"), "idle");
+	m.stop();
+
+	// Thread keys already there when it starts (the plugin's usual launch): its first poll is at start, and nothing old lights up.
+	const launch = await monitor({ standby: true, origins: presence().origins, beforeStart: (b) => b.setWanted(true) });
+	launch.server.recent = [summary("since-start", { updatedAt: new Date(T0 + 600_000).toISOString() })];
+	launch.setClock(T0 + 3600_000);
+	await advance(t, 250);
+	assert.equal(stateOf(launch.m, "since-start"), "idle");
+	launch.m.stop();
+});
+
+test("monitor: no thread keys for the grace period stops polling, the stream and context fetches; keys back within it change nothing", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const shell = new FakeShell();
+	const context = new FakeContext();
+	const { m, server } = await monitor({ shell, origins: presence().origins });
+	m.attachContext(context);
+	server.recent = [summary("a")];
+	await m.refresh();
+	m.setDeckThreads(["a"]);
+
+	// A profile switch: the keys go and come back.
+	m.setWanted(false);
+	await advance(t, STANDBY_GRACE_MS - 1000);
+	m.setWanted(true);
+	await advance(t, STANDBY_GRACE_MS);
+	assert.deepEqual(shell.wanted, [], "the stream stayed open");
+	assert.equal(m.standby, false);
+	assert.ok(server.calls.length > 0, "still polling");
+
+	m.setWanted(false);
+	await advance(t, STANDBY_GRACE_MS);
+	assert.equal(m.standby, true);
+	assert.deepEqual(shell.wanted, [false]);
+	assert.equal(context.targets.size, 0, "no context fetches");
+	server.calls.length = 0;
+	m.configure({ showSnoozed: true }); // a settings change, say from a Usage key's inspector
+	await advance(t, 10 * 60_000, 1000);
+	assert.equal(server.calls.length, 0, "ten minutes without a request");
+
+	m.setWanted(true);
+	assert.deepEqual(shell.wanted, [false, true]);
+	assert.deepEqual([...context.targets.keys()], ["a"]);
+	m.stop();
+});
+
+test("ShellStream: closed while unwanted, and no retry, restart or kick reopens it; wanted again, it subscribes at once", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const access = new FakeAccess();
+	const stream = new ShellStream(new RpcSession(access as unknown as RpcAccess, { idleMs: 0 }));
+	stream.start();
+	await drain();
+	const ws = access.opened[0];
+	ws.deliver(chunkFor("1", shellSnapshot(shellThread("a"))));
+	assert.equal(stream.connected, true);
+	stream.setWanted(false);
+	assert.equal(stream.extras("a"), undefined);
+	stream.restart(); // a sign-out or a new T3 home
+	stream.kick(); // T3 answering again
+	await advance(t, 60_000, 1000);
+	assert.ok(ws.closed, "the shared socket closed once nothing used it");
+	assert.equal(access.opened.length, 1, "nothing reopened it");
+	stream.setWanted(true);
+	await drain();
+	assert.equal(access.opened.length, 2);
+	stream.stop();
+});
+
+test("monitor on standby: the status row follows T3's runtime file with no request and no token used or minted; a sign-in error stays until keys come back", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const t3 = presence();
+	// Every request to T3 needs a token: counting uses counts requests and mints. In memory, so nothing is left in flight.
+	const tokens = {
+		signedOut: false,
+		uses: 0,
+		async withToken(): Promise<never> {
+			tokens.uses++;
+			throw new T3Error("sign-in-failed", "couldn't sign in to T3 Code: no session");
+		},
+		has: async () => false,
+		async signOut() {
+			tokens.signedOut = true;
+			return { ok: true, revoked: 0, failed: 0 };
+		},
+		signIn() {
+			tokens.signedOut = false;
+		},
+		retryRevokes: async () => ({ revoked: 0, failed: 0 }),
+	};
+	const m = new Monitor({ tokens: tokens as unknown as TokenStore, origins: t3.origins });
+	monitors.push(m);
+	m.configure({ t3Home: (await t3Home()).home });
+	m.start();
+	await m.refresh();
+	assert.equal((await m.status()).reason, "sign-in-failed");
+
+	m.setWanted(false);
+	await advance(t, STANDBY_GRACE_MS + STANDBY_CHECK_MS);
+	const uses = tokens.uses;
+	let status = await m.status();
+	assert.deepEqual([status.connection, status.reason, status.standby], ["error", "sign-in-failed", true], "the runtime file can't tell whether sign-in works now");
+
+	t3.running = false;
+	await advance(t, STANDBY_CHECK_MS);
+	status = await m.status();
+	assert.deepEqual([status.connection, status.reason], ["offline", "not-running"]);
+	t3.running = true;
+	await advance(t, STANDBY_CHECK_MS);
+	assert.equal((await m.status()).connection, "ok");
+
+	await m.signOut();
+	await advance(t, STANDBY_CHECK_MS);
+	assert.equal((await m.status()).reason, "signed-out");
+	await m.signIn();
+	assert.equal((await m.status()).connection, "ok");
+	await advance(t, 10 * 60_000, 1000);
+	assert.equal(tokens.uses, uses, "no token used on standby, sign-in included");
 	m.stop();
 });
 

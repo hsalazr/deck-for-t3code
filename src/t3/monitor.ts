@@ -16,6 +16,14 @@
  * Threads on linked machines (T3 Code's Labs → Linked environments) come from
  * the same local server, which forwards the list calls; see `remotes.ts`.
  * They are polled on their own, slower timer.
+ *
+ * Standby: while no key on any deck shows threads (`setWanted(false)`, after
+ * STANDBY_GRACE_MS so a profile switch doesn't drop everything), nothing is
+ * polled, the shell stream is closed and no context is fetched. The monitor
+ * only checks every STANDBY_CHECK_MS that T3's server is there (its runtime
+ * file and pid: no request, no token), so the status row stays truthful.
+ * Acks and the threads seen so far are kept, so a run that finished during
+ * standby lights up when keys come back and older results don't.
  */
 import { EventEmitter } from "node:events";
 
@@ -87,6 +95,8 @@ export interface MonitorStatus {
 	detail: string | null;
 	actionsTokenPresent: boolean;
 	signedOut: boolean;
+	/** No key shows threads: `connection` only says whether T3's server is there (see `#checkPresence`). */
+	standby: boolean;
 }
 
 /** The shell stream as the monitor uses it. */
@@ -96,6 +106,8 @@ export interface ShellSource extends ShellView {
 	kick?(): void;
 	/** Drop the socket and reconnect. */
 	restart?(): void;
+	/** Open the stream only while wanted (standby closes it). */
+	setWanted?(wanted: boolean): void;
 }
 
 /** The context watcher as the monitor uses it. */
@@ -114,6 +126,8 @@ export interface MonitorOptions {
 	call?: (name: string, args: Record<string, unknown>) => Promise<unknown>;
 	now?: () => number;
 	discoverHome?: (base: T3Location) => Promise<T3Location | "default" | undefined>;
+	/** Start on standby: nothing is polled until `setWanted(true)` (no key shows threads yet). */
+	standby?: boolean;
 }
 
 interface ThreadListResult {
@@ -148,6 +162,14 @@ const RETRY_MIN_MS = 5_000;
 const RETRY_MAX_MS = 30_000;
 
 const DISCOVER_TIMEOUT_MS = 2_000;
+/** No key shows threads for this long before polling stops, so switching profiles or pages doesn't restart everything. */
+export const STANDBY_GRACE_MS = 10_000;
+/** On standby, how often T3's runtime file and pid are checked (no request to T3). */
+export const STANDBY_CHECK_MS = 5_000;
+/** Back from standby: wait this long at most for the shell stream's snapshot before polling without it. */
+const RESUME_SHELL_WAIT_MS = 2_000;
+/** Connection failures that only say whether T3's server is there, which the standby check can see clear. */
+const PRESENCE_REASONS: ReadonlySet<ConnectionReason> = new Set(["not-running", "not-installed", "signed-out"]);
 /** Threads not seen for this long are forgotten (and their acks with them). */
 export const SEEN_TTL_MS = 24 * 3600_000;
 
@@ -171,6 +193,19 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 	#clientOrigin: string | undefined;
 	#running = false;
 	#startedAt: number;
+	/** Standby: no key shows threads (see the header). */
+	#standby = false;
+	/** Last thing the deck said: does any key show threads? */
+	#wanted = true;
+	#graceTimer: NodeJS.Timeout | undefined;
+	#checkTimer: NodeJS.Timeout | undefined;
+	#checking: Promise<void> | undefined;
+	/** The connection shown was set by the standby check (not by a poll). */
+	#connectionFromCheck = false;
+	/** The standby check saw T3 come back: the first poll after standby does what a recovery does. */
+	#recoveredOnStandby = false;
+	/** Standby was on, while running, before the first successful poll: that poll isn't at start, so it doesn't take everything as old. */
+	#standbyBeforeSeed = false;
 
 	#pollTimer: NodeJS.Timeout | undefined;
 	#pollAt = 0;
@@ -225,6 +260,10 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 		this.#now = opts.now ?? Date.now;
 		this.#discover = opts.discoverHome ?? (opts.call ? undefined : (base) => discoverHome(base));
 		this.#startedAt = this.#now();
+		if (opts.standby) {
+			this.#standby = true;
+			this.#wanted = false;
+		}
 		this.#remotes = new RemoteEnvironments((name, args) => this.#call(name, args), (message) => this.emit("log", message), () => this.#now());
 	}
 
@@ -268,6 +307,11 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 		this.#startedAt = this.#now();
 		this.#needFull = true;
 		void this.#findHome().finally(() => this.#retryRevokes());
+		if (this.#standby) {
+			if (!this.#seeded) this.#standbyBeforeSeed = true;
+			this.#scheduleCheck(0);
+			return;
+		}
 		this.#request(0);
 		this.#scheduleRemotes(REMOTE_TICK_MS);
 	}
@@ -280,9 +324,112 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 		clearTimeout(this.#pollTimer);
 		clearTimeout(this.#rebuildTimer);
 		clearTimeout(this.#remoteTimer);
+		clearTimeout(this.#graceTimer);
+		clearTimeout(this.#checkTimer);
 		this.#pollTimer = undefined;
 		this.#rebuildTimer = undefined;
 		this.#remoteTimer = undefined;
+		this.#graceTimer = undefined;
+		this.#checkTimer = undefined;
+	}
+
+	/**
+	 * Whether any key on any deck shows threads. Off: standby after
+	 * STANDBY_GRACE_MS (see the header). On: back at once, polling now (or as
+	 * soon as the shell stream has its snapshot).
+	 */
+	setWanted(wanted: boolean): void {
+		if (wanted === this.#wanted) return;
+		this.#wanted = wanted;
+		clearTimeout(this.#graceTimer);
+		this.#graceTimer = undefined;
+		if (wanted) {
+			if (this.#standby) this.#resume();
+			return;
+		}
+		if (this.#standby) return;
+		this.#graceTimer = setTimeout(() => {
+			this.#graceTimer = undefined;
+			if (!this.#wanted) this.#enterStandby();
+		}, STANDBY_GRACE_MS);
+	}
+
+	/** No key shows threads: nothing is polled or streamed until one does. */
+	get standby(): boolean {
+		return this.#standby;
+	}
+
+	#enterStandby(): void {
+		this.#standby = true;
+		if (this.#running && !this.#seeded) this.#standbyBeforeSeed = true;
+		clearTimeout(this.#pollTimer);
+		clearTimeout(this.#remoteTimer);
+		this.#pollTimer = undefined;
+		this.#remoteTimer = undefined;
+		this.#again = false;
+		this.#shell?.setWanted?.(false);
+		this.#syncContext();
+		if (!this.#running) return;
+		this.emit("log", "no key shows threads: thread polling paused");
+		this.#scheduleCheck(0);
+	}
+
+	#resume(): void {
+		this.#standby = false;
+		clearTimeout(this.#checkTimer);
+		this.#checkTimer = undefined;
+		this.#shell?.setWanted?.(true);
+		this.#syncContext();
+		if (!this.#running) return;
+		this.emit("log", "a key shows threads: thread polling resumed");
+		this.#needFull = true;
+		// "Seen in T3" and run end times come from the shell: let its snapshot in first (its connect polls at once).
+		const shellComing = this.#shell?.setWanted !== undefined && !this.#shell.connected;
+		this.#request(shellComing ? RESUME_SHELL_WAIT_MS : 0);
+		this.#scheduleRemotes(REMOTE_TICK_MS);
+	}
+
+	#scheduleCheck(delayMs: number): void {
+		clearTimeout(this.#checkTimer);
+		this.#checkTimer = setTimeout(() => {
+			this.#checkTimer = undefined;
+			void this.#checkPresence().finally(() => {
+				if (this.#running && this.#standby) this.#scheduleCheck(STANDBY_CHECK_MS);
+			});
+		}, delayMs);
+	}
+
+	/**
+	 * Standby's connection: is T3's server there (runtime file, live pid)? No
+	 * request and no token. A failure the last poll saw that this can't see
+	 * (sign-in, CLI, server errors) stays until thread keys come back.
+	 */
+	#checkPresence(): Promise<void> {
+		if (this.#checking) return this.#checking;
+		const run = (async () => {
+			const location = this.#location;
+			let next: Connection;
+			if (this.#tokens.signedOut) next = connectionFor(new SignedOutError());
+			else {
+				try {
+					await this.#origins.get(location);
+					const c = this.snapshot.connection;
+					const cleared = c.kind === "connecting" || this.#connectionFromCheck || ((c.kind === "offline" || c.kind === "error") && c.reason !== undefined && PRESENCE_REASONS.has(c.reason));
+					next = cleared ? { kind: "ok" } : c;
+				} catch (error) {
+					next = connectionFor(error);
+				}
+			}
+			if (!this.#running || !this.#standby || location !== this.#location) return;
+			const before = this.snapshot.connection.kind;
+			if (next.kind === "ok" && (before === "offline" || before === "error")) this.#recoveredOnStandby = true;
+			this.#connectionFromCheck = next !== this.snapshot.connection;
+			this.#setConnection(next);
+		})().finally(() => {
+			this.#checking = undefined;
+		});
+		this.#checking = run;
+		return run;
 	}
 
 	/** Stop done/failed flashing for this thread's current run. */
@@ -305,6 +452,8 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 	 */
 	async refresh(): Promise<void> {
 		if (!this.#running) return;
+		// On standby nothing talks to T3 (and nothing mints a token): only see whether it is there.
+		if (this.#standby) return this.#checkPresence();
 		this.#needFull = true;
 		clearTimeout(this.#pollTimer);
 		this.#pollTimer = undefined;
@@ -325,6 +474,7 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 	/** Background work (subagents, commands, monitors, PR watches) comes from T3's shell stream. */
 	attachShell(shell: ShellSource): void {
 		this.#shell = shell;
+		if (this.#standby) shell.setWanted?.(false);
 		this.#shellWasConnected = shell.connected;
 		shell.on("change", () => this.#onShellChange());
 	}
@@ -376,6 +526,7 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 			detail: c.kind === "offline" || c.kind === "error" ? c.detail : null,
 			actionsTokenPresent: await this.#tokens.has("operate"),
 			signedOut: this.#tokens.signedOut,
+			standby: this.#standby,
 		};
 	}
 
@@ -398,7 +549,7 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 
 	/** Schedules a poll in `delayMs` unless one is already due sooner. */
 	#request(delayMs: number): void {
-		if (!this.#running) return;
+		if (!this.#running || this.#standby) return;
 		const delay = Math.max(0, delayMs);
 		const at = this.#now() + delay;
 		if (this.#pollTimer && this.#pollAt <= at) return;
@@ -416,10 +567,12 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 	}
 
 	#onShellChange(): void {
-		this.#scheduleRebuild();
 		const connected = this.#shell?.connected === true;
 		const flipped = connected !== this.#shellWasConnected;
 		this.#shellWasConnected = connected;
+		// On standby (the stream closing) nothing shows threads; the picture is rebuilt when keys come back.
+		if (this.#standby) return;
+		this.#scheduleRebuild();
 		if (!this.#running) return;
 		if (flipped) {
 			// (Re)connected: reconcile both lists. Disconnected: fall back to polling every "Refresh every".
@@ -458,19 +611,24 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 			if (this.#location.discovered) this.#pinned = true;
 			this.#lastFailure = "";
 			const before = this.snapshot.connection.kind;
-			if (before !== "ok") {
+			this.#connectionFromCheck = false;
+			// The standby check already showed T3 back: this poll is still the recovery.
+			const recovered = this.#recoveredOnStandby;
+			this.#recoveredOnStandby = false;
+			if (before !== "ok" || recovered) {
 				this.#setConnection({ kind: "ok" });
 				// T3 is back: don't leave the shell stream or context fetches waiting out their backoff.
 				this.#shell?.kick?.();
 				if (before !== "connecting") this.#context?.retryNow?.();
 				// Revokes that failed while T3 was away can go through now.
-				if (before === "offline" || before === "error") this.#retryRevokes();
+				if (before === "offline" || before === "error" || recovered) this.#retryRevokes();
 			}
 		} catch (error) {
 			this.#failures++;
 			this.#needFull = true;
 			if (!(error instanceof ToolError)) this.#dropClient();
 			const connection = connectionFor(error);
+			this.#connectionFromCheck = false;
 			this.#setConnection(connection);
 			const message = (error as Error)?.message ?? String(error);
 			if (message !== this.#lastFailure) this.emit("log", `poll failed: ${message}`);
@@ -536,6 +694,8 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 		this.#projectsAt = 0;
 		this.#needFull = true;
 		this.#seeded = false;
+		// The new home's threads were never watched: its first poll takes everything as old, unless it comes after a standby.
+		this.#standbyBeforeSeed = this.#standby && this.#running;
 		this.#compose();
 	}
 
@@ -672,7 +832,8 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 	/** First sight of each thread: decide whether its latest result counts as news. Then forget threads gone for a day. */
 	#absorb(threads: readonly ThreadSummary[], now: number, seedAll = false): void {
 		const shell = this.#liveShell();
-		const firstPoll = seedAll || !this.#seeded;
+		// The first poll right at start takes everything as old; one after a standby, only what ended before the start.
+		const firstPoll = seedAll || (!this.#seeded && !this.#standbyBeforeSeed);
 		for (const t of threads) {
 			const known = this.#seen.has(t.threadId);
 			this.#seen.set(t.threadId, now);
@@ -719,7 +880,7 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 	}
 
 	#scheduleRemotes(delayMs: number): void {
-		if (!this.#running) return;
+		if (!this.#running || this.#standby) return;
 		clearTimeout(this.#remoteTimer);
 		this.#remoteTimer = setTimeout(() => {
 			this.#remoteTimer = undefined;
@@ -738,7 +899,7 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 	#pollRemotes(force: boolean): Promise<void> {
 		if (this.#remoteInflight) return this.#remoteInflight;
 		const now = this.#now();
-		if (!this.#running || this.snapshot.connection.kind !== "ok" || this.#tokens.signedOut) return Promise.resolve();
+		if (!this.#running || this.#standby || this.snapshot.connection.kind !== "ok" || this.#tokens.signedOut) return Promise.resolve();
 		if (!this.#remotes.due(now, this.#settings.pollSeconds * 1000, force)) return Promise.resolve();
 		const run = this.#remotes
 			.poll({ now, pollMs: this.#settings.pollSeconds * 1000, showSnoozed: this.#settings.showSnoozed, force })
@@ -854,7 +1015,8 @@ export class Monitor extends EventEmitter<{ change: [Snapshot]; log: [string] }>
 		if (!this.#context) return;
 		const shell = this.#liveShell();
 		const targets = new Map<string, WatchTarget>();
-		for (const id of this.#deckThreads) {
+		// On standby nothing is fetched (a Thread Actions page left open on another profile included).
+		for (const id of this.#standby ? [] : this.#deckThreads) {
 			const card = this.snapshot.cards.get(id);
 			// Context usage comes from this machine's server; it knows nothing about a linked machine's threads.
 			if (!card || card.environmentId) continue;

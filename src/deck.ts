@@ -75,6 +75,17 @@ export type KeySettings = {
 
 export type KeyKind = "thread" | "overview" | "usage" | "machine" | "updates" | "scheduled" | "back" | "action" | "dictate";
 
+/**
+ * Keys that show or act on T3's threads, so the thread monitor and its live stream run
+ * only while one is on a deck: Thread, Overview and Back keys, the Thread Actions page,
+ * Scheduled keys (T3's connection state, and the task's thread on a tap), and Dictate
+ * keys set to open the most urgent thread. Usage, Machine and Updates keys don't.
+ */
+export function showsThreads(kind: KeyKind, settings: KeySettings): boolean {
+	if (kind === "dictate") return settings.dictateThread === "urgent";
+	return kind === "thread" || kind === "overview" || kind === "back" || kind === "action" || kind === "scheduled";
+}
+
 const machineStat = (s: KeySettings): MachineStat => machineStatOf(s.stat);
 /** Machine and Updates keys: the big, glanceable look, or the detailed one (default). */
 const keyStyle = (s: KeySettings): KeyStyle => (s.style === "glance" ? "glance" : "detailed");
@@ -256,6 +267,7 @@ export class Deck {
 
 	add(kind: KeyKind, action: KeyAction<KeySettings>, settings: KeySettings = {}): void {
 		this.#keys.set(action.id, { id: action.id, kind, action, settings, imageSeq: 0 });
+		this.#syncThreads();
 		this.#syncUsage();
 		this.#syncMachine();
 		this.#relayout();
@@ -267,6 +279,7 @@ export class Deck {
 		// A Dictate key that goes away mid-press still lets go of the shortcut.
 		entry?.presses?.up();
 		this.#keys.delete(id);
+		this.#syncThreads();
 		this.#syncUsage();
 		this.#syncMachine();
 		this.#relayout();
@@ -277,6 +290,7 @@ export class Deck {
 		if (!entry) return;
 		entry.settings = settings;
 		if (entry.kind === "machine") this.#syncMachine();
+		if (entry.kind === "dictate") this.#syncThreads();
 		this.#render((e) => e === entry);
 	}
 
@@ -311,6 +325,11 @@ export class Deck {
 	/** Tasks T3 reports, for the Scheduled key picker. Titles and schedules only: prompts are never read. */
 	scheduledTasks(): { id: string; title: string; schedule: string; enabled: boolean }[] {
 		return this.#scheduled?.snapshot.tasks.map((t) => ({ id: t.id, title: t.title, schedule: scheduleText(t.schedule), enabled: t.enabled })) ?? [];
+	}
+
+	/** The thread monitor polls (and its stream stays open) only while some key shows threads. */
+	#syncThreads(): void {
+		this.#monitor.setWanted([...this.#keys.values()].some((k) => showsThreads(k.kind, k.settings)));
 	}
 
 	#syncUsage(): void {

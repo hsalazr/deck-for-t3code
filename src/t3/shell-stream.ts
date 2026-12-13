@@ -10,6 +10,9 @@
  *
  * While the stream is down everything it reported is dropped, so stale
  * background work, running turns or limit pauses never show.
+ *
+ * It is open only while wanted: the monitor's standby (no key shows threads)
+ * closes it, and coming back subscribes again at once.
  */
 import { EventEmitter } from "node:events";
 
@@ -196,6 +199,8 @@ export class ShellStream extends EventEmitter<{ change: []; log: [string] }> imp
 	/** The subscription, from the moment it is asked for (the socket may still be opening). */
 	#stream: RpcStream | undefined;
 	#running = false;
+	/** Some key shows threads (the monitor isn't on standby). */
+	#wanted = true;
 	/** Bumped by every connect, restart and stop; stale callbacks check it and bow out. */
 	#generation = 0;
 	#retryMs = RECONNECT_MIN_MS;
@@ -222,6 +227,19 @@ export class ShellStream extends EventEmitter<{ change: []; log: [string] }> imp
 
 	stop(): void {
 		this.#running = false;
+		this.#close();
+	}
+
+	/** Off: unsubscribe and stay closed (no retries). On: subscribe now, with a fresh backoff. */
+	setWanted(wanted: boolean): void {
+		if (wanted === this.#wanted) return;
+		this.#wanted = wanted;
+		if (!wanted) return this.#close();
+		this.#retryMs = RECONNECT_MIN_MS;
+		this.#connect();
+	}
+
+	#close(): void {
 		this.#generation++;
 		clearTimeout(this.#timer);
 		this.#timer = undefined;
@@ -231,7 +249,7 @@ export class ShellStream extends EventEmitter<{ change: []; log: [string] }> imp
 
 	/** Subscribe again now (e.g. after the T3 location changed or a sign-out): cancels any pending retry. */
 	restart(): void {
-		if (!this.#running) return;
+		if (!this.#running || !this.#wanted) return;
 		this.#unsubscribe();
 		this.#disconnected();
 		this.#retryMs = RECONNECT_MIN_MS;
@@ -240,7 +258,7 @@ export class ShellStream extends EventEmitter<{ change: []; log: [string] }> imp
 
 	/** T3 is reachable again: if the stream is down and waiting to retry, retry now with a fresh backoff. */
 	kick(): void {
-		if (!this.#running || this.#connected || this.#stream) return;
+		if (!this.#running || !this.#wanted || this.#connected || this.#stream) return;
 		this.#retryMs = RECONNECT_MIN_MS;
 		this.#connect();
 	}
@@ -266,7 +284,7 @@ export class ShellStream extends EventEmitter<{ change: []; log: [string] }> imp
 	}
 
 	#connect(): void {
-		if (!this.#running) return;
+		if (!this.#running || !this.#wanted) return;
 		const generation = ++this.#generation;
 		clearTimeout(this.#timer);
 		this.#timer = undefined;
@@ -319,7 +337,7 @@ export class ShellStream extends EventEmitter<{ change: []; log: [string] }> imp
 	}
 
 	#scheduleReconnect(): void {
-		if (!this.#running) return;
+		if (!this.#running || !this.#wanted) return;
 		clearTimeout(this.#timer);
 		this.#timer = setTimeout(() => this.#connect(), this.#retryMs);
 		this.#retryMs = Math.min(RECONNECT_MAX_MS, this.#retryMs * 2);

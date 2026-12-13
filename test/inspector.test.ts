@@ -37,6 +37,7 @@ test("status row after a sign-out", () => {
 	assert.deepEqual(statusText({ connection: "offline", reason: "signed-out", signedOut: true }), { text: "Signed out", tone: "" });
 	assert.equal(statusText({ connection: "offline", reason: "signed-out" }).text, "Signed out");
 	assert.equal(statusText({ connection: "ok" }).text, "Connected");
+	assert.equal(statusText({ connection: "ok", standby: true }).text, "T3 Code is running", "no key shows threads: only T3's runtime file was checked");
 	assert.equal(statusText({ connection: "error", reason: "sign-in-failed" }).tone, "bad");
 });
 

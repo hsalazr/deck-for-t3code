@@ -29,7 +29,8 @@ process.on("uncaughtException", (error) => streamDeck.logger.error(redact(`uncau
 process.on("unhandledRejection", (reason) => streamDeck.logger.error(redact(`unhandled rejection: ${describe(reason)}`)));
 
 const tokens = defaultTokens;
-const monitor = new Monitor({ tokens });
+// On standby until a key that shows threads appears: nothing is polled, streamed or minted for decks without one.
+const monitor = new Monitor({ tokens, standby: true });
 // Threads over MCP; background work (live), context, usage limits, updates, scheduled tasks and
 // the dictation shortcut as requests on one shared /ws RPC socket with the read-only token.
 const rpc = new RpcSession(new RpcAccess(() => monitor.location, "rpc", { tokens }));

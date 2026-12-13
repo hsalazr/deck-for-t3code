@@ -86,7 +86,8 @@ function statusReason(msg) {
 /** Human wording for a `{type:"status"}` reply. */
 function statusText(msg) {
   const kind = typeof msg.connection === "string" ? msg.connection : msg.connection?.kind;
-  if (kind === "ok") return { text: "Connected", tone: "ok" };
+  // On standby (no key shows threads) the plugin only checks that T3 Code's server is there.
+  if (kind === "ok") return { text: msg.standby ? "T3 Code is running" : "Connected", tone: "ok" };
   if (msg.signedOut) return { text: REASONS["signed-out"], tone: "" };
   if (kind === "connecting") return { text: "Connecting to T3 Code…", tone: "" };
   const reason = statusReason(msg);

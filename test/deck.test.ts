@@ -26,6 +26,8 @@ class FakeMonitor extends EventEmitter {
 	snapshot: Snapshot = { connection: { kind: "ok" }, cards: new Map(), visible: [], projectNames: new Map([["p", "proj"]]) };
 	calls: string[] = [];
 	deckThreads: string[] = [];
+	/** What the deck said each time it changed its mind about wanting threads. */
+	wanted: boolean[] = [];
 	location = { home: "/tmp/t3", cli: "/tmp/t3/bin/t3", custom: true };
 	setCards(cards: ThreadCard[], connection: Connection = { kind: "ok" }): void {
 		this.snapshot = { ...this.snapshot, connection, cards: new Map(cards.map((c) => [c.threadId, c])), visible: cards };
@@ -33,6 +35,9 @@ class FakeMonitor extends EventEmitter {
 	}
 	setDeckThreads(ids: Iterable<string>): void {
 		this.deckThreads = [...ids];
+	}
+	setWanted(on: boolean): void {
+		if (this.wanted.at(-1) !== on) this.wanted.push(on);
 	}
 	ack(id: string): void {
 		this.calls.push(`ack:${id}`);
@@ -671,6 +676,25 @@ test("context watching covers the focused thread of the Thread Actions page, on 
 	mock.timers.tick(CONFIRM_HOLD_MS);
 	await flush();
 	assert.deepEqual(monitor.deckThreads, []);
+});
+
+test("thread monitor: wanted while a key that shows threads is on a deck; not for Usage, Machine, Updates or a Dictate key on the open thread", () => {
+	add("usage", fakeAction("u", 1));
+	add("machine", fakeAction("m", 2));
+	add("updates", fakeAction("up", 3));
+	add("dictate", fakeAction("d", 4));
+	assert.deepEqual(monitor.wanted, [false]);
+	deck.updateSettings("d", { dictateThread: "urgent" });
+	assert.deepEqual(monitor.wanted, [false, true], "a Dictate key on the most urgent thread reads the thread list");
+	deck.updateSettings("d", {});
+	assert.equal(monitor.wanted.at(-1), false);
+	const kinds: [KeyKind, KeySettings][] = [["thread", {}], ["overview", {}], ["back", {}], ["action", { action: "stop" }], ["scheduled", {}]];
+	for (const [kind, settings] of kinds) {
+		add(kind, fakeAction(kind, 5), settings);
+		assert.equal(monitor.wanted.at(-1), true, kind);
+		deck.remove(kind);
+		assert.equal(monitor.wanted.at(-1), false, kind);
+	}
 });
 
 class FakeMachine extends EventEmitter {

@@ -101,6 +101,12 @@ function statusGuidance(msg) {
   return reason ? (GUIDANCE[reason] ?? "") : "";
 }
 
+/** The plugin's detail line under the status; "" when connected, and when signed out (the guidance says the same). */
+function statusDetail(msg) {
+  if (statusText(msg).tone === "ok" || statusReason(msg) === "signed-out") return "";
+  return msg.detail || msg.connection?.detail || "";
+}
+
 /** The Sign in again button shows when signed out, or when sign-in failed (pressing it just tries again). */
 function offersSignIn(msg) {
   const reason = statusReason(msg);
@@ -129,7 +135,7 @@ function mountStatus() {
     const { text, tone } = statusText(msg);
     row.className = `status-row ${tone}`;
     textEl.textContent = text;
-    const detail = tone === "ok" ? "" : (msg.detail || msg.connection?.detail || "");
+    const detail = statusDetail(msg);
     detailEl.textContent = detail;
     detailEl.hidden = !detail;
     const guidance = statusGuidance(msg);

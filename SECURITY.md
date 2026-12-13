@@ -67,7 +67,7 @@ The Dictate key starts T3 Code's voice input by pressing T3 Code's own dictation
 - **Permission.** macOS requires the Accessibility permission to post events, granted to the Stream Deck app (the plugin runs inside it). Without it the script posts nothing, asks macOS once to show the request, and the key says "Allow Stream Deck in Accessibility". The plugin never changes privacy settings itself.
 - **Logs.** Failures are logged through the same redacting logger as everything else.
 
-**What it means for you.** With Accessibility granted, macOS lets the Stream Deck app, and so every plugin you run in it, post keyboard events. That permission belongs to Stream Deck, not to this plugin; this plugin uses it only as above. To stop the Dictate key, turn **Enable the Dictate key** off. To withdraw the permission from Stream Deck as a whole, turn it off in System Settings → Privacy & Security → Accessibility.
+**What it means for you.** With Accessibility granted, macOS lets the Stream Deck app, and so every plugin you run in it, post keyboard events. That permission belongs to Stream Deck, not to this plugin; this plugin uses it only as above. To stop the Dictate key, turn **Enable Dictate on all decks** off. To withdraw the permission from Stream Deck as a whole, turn it off in System Settings → Privacy & Security → Accessibility.
 
 ## In scope
 

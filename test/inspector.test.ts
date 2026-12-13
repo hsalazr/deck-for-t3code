@@ -43,6 +43,7 @@ test("status row after a sign-out", () => {
 
 const ui = (name: string): string => readFileSync(join(ROOT, "io.github.hsalazr.deck-for-t3code.sdPlugin/ui", name), "utf8");
 const statusGuidance = sandbox.statusGuidance as (msg: unknown) => string;
+const statusDetail = sandbox.statusDetail as (msg: unknown) => string;
 const offersSignIn = sandbox.offersSignIn as (msg: unknown) => boolean;
 
 test("an invalid custom T3 home says Check T3 home, not that T3 Code needs installing", () => {
@@ -50,6 +51,7 @@ test("an invalid custom T3 home says Check T3 home, not that T3 Code needs insta
 	assert.deepEqual(statusText(msg), { text: "Check T3 home", tone: "bad" });
 	assert.match(statusGuidance(msg), /Advanced connection settings/);
 	assert.doesNotMatch(statusGuidance(msg) + statusText(msg).text, /install/i);
+	assert.match(statusDetail(msg), /absolute path/, "the plugin's detail says what is wrong with it");
 });
 
 test("every reason the plugin can report has wording and a next step in the inspector", () => {
@@ -65,6 +67,7 @@ test("every reason the plugin can report has wording and a next step in the insp
 
 test("Sign in again is offered when signed out or when sign-in failed, and not while connected or waiting for T3", () => {
 	assert.equal(offersSignIn({ connection: "offline", reason: "signed-out", signedOut: true }), true);
+	assert.equal(statusDetail({ connection: "offline", reason: "signed-out", signedOut: true, detail: "Signed out of T3 Code. Sign in again from the key settings." }), "", "signed out: the guidance says it once");
 	assert.equal(offersSignIn({ connection: "error", reason: "sign-in-failed" }), true);
 	assert.equal(offersSignIn({ connection: "ok" }), false);
 	assert.equal(offersSignIn({ connection: "offline", reason: "not-running" }), false);

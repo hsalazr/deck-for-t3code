@@ -223,7 +223,9 @@ export class Deck {
 		this.#host = host;
 		monitor.on("change", () => {
 			// Usage readings go stale the moment the thread monitor loses T3, and refresh when it's back.
-			usage.setOnline(monitor.snapshot.connection.kind === "ok");
+			// "connecting" (every start) says nothing yet either way.
+			const { kind } = monitor.snapshot.connection;
+			if (kind !== "connecting") usage.setOnline(kind === "ok");
 			this.#relayout();
 		});
 		usage.on("change", () => this.#render((e) => e.kind === "usage"));

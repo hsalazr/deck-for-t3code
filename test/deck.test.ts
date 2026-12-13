@@ -902,6 +902,8 @@ test("usage key: STALE as soon as the thread monitor loses T3 (refreshing when i
 		await flush();
 		assert.ok(!mine.last().includes("STALE") && mine.last().includes(">40<"), "a fresh provider reads as current");
 		assert.ok(theirs.last().includes(">STALE<") && theirs.last().includes(">70<"), "the hub's old reading says STALE though the snapshot is ok");
+		monitor.setCards([], { kind: "connecting" });
+		assert.deepEqual(usage.online, [], "still connecting (plugin start) is not offline");
 		monitor.setCards([], { kind: "offline", detail: "", reason: "not-running" });
 		monitor.setCards([], { kind: "ok" });
 		assert.deepEqual(usage.online.slice(-2), [false, true], "the usage monitor hears T3 go and come back");

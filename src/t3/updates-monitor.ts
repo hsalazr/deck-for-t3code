@@ -1,14 +1,14 @@
 /**
  * Polls this Mac's T3 Code server for updates (see ../updates.ts for where
  * each fact comes from). Only while an Updates key is on a deck: every 30
- * minutes, a minute after a failure, and at once on a key press. Uses the
- * same read-only token as usage limits.
+ * minutes, a minute after a failure, and at once on a key press. Both
+ * requests go over the shared read-only socket (see `rpc-session.ts`), one
+ * after the other, so a refresh opens at most one socket.
  */
 import { EventEmitter } from "node:events";
 
 import { channelOf, providerUpdates, serverVersionOf, t3Update, type UpdatesSnapshot } from "../updates.ts";
-import type { RpcAccess } from "./rpc.ts";
-import { rpcOnce } from "./usage-monitor.ts";
+import type { RpcSession } from "./rpc-session.ts";
 
 export const UPDATES_REFRESH_MS = 30 * 60_000;
 const RETRY_MS = 60_000;
@@ -19,9 +19,9 @@ export interface UpdatesSource {
 	getNpmRelease(spec: string): Promise<unknown>;
 }
 
-export const rpcUpdatesSource = (rpc: RpcAccess): UpdatesSource => ({
-	getConfig: async () => rpcOnce(await rpc.open(), "server.getConfig", {}),
-	getNpmRelease: async (spec) => rpcOnce(await rpc.open(), "server.getNpmRelease", { spec }),
+export const rpcUpdatesSource = (rpc: Pick<RpcSession, "call">): UpdatesSource => ({
+	getConfig: () => rpc.call("server.getConfig", {}),
+	getNpmRelease: (spec) => rpc.call("server.getNpmRelease", { spec }),
 });
 
 export class UpdatesMonitor extends EventEmitter<{ change: [UpdatesSnapshot]; log: [string] }> {

@@ -6,6 +6,7 @@ import { defaultTokens } from "../src/t3/auth.ts";
 import { ContextWatcher } from "../src/t3/context-watcher.ts";
 import { Monitor } from "../src/t3/monitor.ts";
 import { RpcAccess } from "../src/t3/rpc.ts";
+import { RpcSession } from "../src/t3/rpc-session.ts";
 import { ShellStream } from "../src/t3/shell-stream.ts";
 
 // Without a valid stored token the run would sign the plugin in to T3 Code on this machine.
@@ -17,7 +18,7 @@ if (!process.argv.includes("--sign-in") && !(await defaultTokens.has("rpc"))) {
 const polls = Number(process.argv.slice(2).find((a) => !a.startsWith("--")) ?? 3);
 const m = new Monitor();
 m.configure({ pollSeconds: 2 });
-const rpc = new RpcAccess(() => m.location);
+const rpc = new RpcSession(new RpcAccess(() => m.location));
 const shell = new ShellStream(rpc);
 const context = new ContextWatcher(rpc);
 m.attachShell(shell);

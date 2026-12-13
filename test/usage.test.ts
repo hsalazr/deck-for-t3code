@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { MIN_FONT_PX, renderUsageKey, usageTitle } from "../src/render.ts";
 import type { RpcAccess } from "../src/t3/rpc.ts";
+import { RpcSession } from "../src/t3/rpc-session.ts";
 import { driverName, parseHubs, parseProviders, parseResetCredits, readConfigStream, UsageMonitor, type UsageSnapshot } from "../src/t3/usage-monitor.ts";
 import { defaultMetric, DRIVER_COLORS, emptyState, formatDuration, hubDescription, hubKey, metricsOf, pace, pickMetric, providerBrandColor, providerCode, type UsageMetric, type UsageWindow } from "../src/usage.ts";
 
@@ -447,7 +448,7 @@ class StreamAccess {
 
 const refreshed = (m: UsageMonitor): Promise<UsageSnapshot> => new Promise((resolve) => m.once("change", resolve));
 const run = async (access: StreamAccess, steps: number): Promise<{ m: UsageMonitor; snaps: UsageSnapshot[] }> => {
-	const m = new UsageMonitor(access as unknown as RpcAccess, { hubGraceMs: 30 });
+	const m = new UsageMonitor(new RpcSession(access as unknown as RpcAccess, { idleMs: 0 }), { hubGraceMs: 30 });
 	const snaps: UsageSnapshot[] = [];
 	m.start();
 	for (let i = 0; i < steps; i++) {
@@ -522,14 +523,16 @@ test("monitor: when both fail the key goes stale but keeps what it had", async (
 
 test("readConfigStream: a snapshot alone resolves after the grace wait; no snapshot is an error; malformed frames are ignored", async () => {
 	const lone = new StreamSocket((_r, d) => { d("not json"); d({ _tag: "Ping" }); d(chunk(null, 5, { type: "other" }, snapshotEvent([claudeProvider]))); });
-	const p = readConfigStream(lone as unknown as WebSocket, 20);
+	const p = readConfigStream(new RpcSession({ open: async () => lone as unknown as WebSocket }, { idleMs: 0 }), 20);
+	await new Promise((r) => setImmediate(r));
 	lone.onopen?.();
 	const read = await p;
 	assert.equal(read.hub, undefined);
 	assert.equal(read.providers.length, 1);
 	assert.ok(lone.sent.some((f) => f._tag === "Pong"));
 	const none = new StreamSocket((_r, d) => d({ _tag: "Exit", requestId: "1", exit: { _tag: "Success", value: null } }));
-	const q = readConfigStream(none as unknown as WebSocket, 20);
+	const q = readConfigStream(new RpcSession({ open: async () => none as unknown as WebSocket }, { idleMs: 0 }), 20);
+	await new Promise((r) => setImmediate(r));
 	none.onopen?.();
 	await assert.rejects(q, /ended/);
 });

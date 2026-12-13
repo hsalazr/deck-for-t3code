@@ -7,14 +7,16 @@
  * full timeline. Snapshots can be large (about 1 MB for a long thread), so:
  * only the threads on Thread keys, once when first seen, then when a run
  * finishes, or at most every 2 minutes while one runs; one request at a time.
- * Failures are retried with a backoff. Values stay in memory across
+ * Failures are retried with a backoff. Each fetch is one request on the
+ * shared read-only socket (see `rpc-session.ts`), interrupted as soon as the
+ * snapshot is in. Values stay in memory across
  * reconnects, and for LINGER_MS after a thread leaves the watched set, so
  * flipping between pages or profiles doesn't refetch every snapshot; then
  * they are dropped.
  */
 import { EventEmitter } from "node:events";
 
-import { closeQuietly, handleFrame, request, type RpcAccess } from "./rpc.ts";
+import type { RpcSession, RpcStream } from "./rpc-session.ts";
 
 export interface ContextUsage {
 	used: number;
@@ -83,7 +85,7 @@ export function pickNext(wanted: ReadonlyMap<string, WatchTarget>, fetched: Read
 }
 
 export class ContextWatcher extends EventEmitter<{ change: []; log: [string] }> {
-	readonly #rpc: RpcAccess;
+	readonly #rpc: RpcSession;
 	readonly #fetchUsage: (threadId: string) => Promise<ContextUsage | null>;
 	#usage = new Map<string, ContextUsage>();
 	#fetched = new Map<string, FetchRecord>();
@@ -97,7 +99,7 @@ export class ContextWatcher extends EventEmitter<{ change: []; log: [string] }> 
 	#leftAt = new Map<string, number>();
 	readonly #now: () => number;
 
-	constructor(rpc: RpcAccess, opts: { fetch?: (threadId: string) => Promise<ContextUsage | null>; now?: () => number } = {}) {
+	constructor(rpc: RpcSession, opts: { fetch?: (threadId: string) => Promise<ContextUsage | null>; now?: () => number } = {}) {
 		super();
 		this.#rpc = rpc;
 		this.#now = opts.now ?? Date.now;
@@ -208,44 +210,35 @@ export class ContextWatcher extends EventEmitter<{ change: []; log: [string] }> 
 		}, delay);
 	}
 
-	async #fetch(threadId: string): Promise<ContextUsage | null> {
-		const ws = await this.#rpc.open();
+	#fetch(threadId: string): Promise<ContextUsage | null> {
 		return new Promise((resolve, reject) => {
-			const timer = setTimeout(() => finish(new Error("timed out")), TIMEOUT_MS);
+			let stream: RpcStream | undefined;
 			let done = false;
+			const timer = setTimeout(() => finish(new Error("timed out")), TIMEOUT_MS);
 			function finish(error: Error | null, value: ContextUsage | null = null): void {
 				if (done) return;
 				done = true;
 				clearTimeout(timer);
-				closeQuietly(ws);
+				// Only the snapshot is wanted: stop the stream (a no-op once it has ended).
+				stream?.cancel();
 				if (error) reject(error);
 				else resolve(value);
 			}
-			ws.onopen = () => {
-				try {
-					ws.send(request("1", "orchestration.subscribeThread", { threadId, acceptBoundedSnapshot: true, acceptCompactTurnItems: true, acceptDeferredWork: true }));
-				} catch (error) {
-					finish(error as Error);
-				}
-			};
-			ws.onmessage = (event) => {
-				try {
-					const frame = handleFrame(ws, event.data);
-					if (!frame) return;
-					if (frame._tag === "Exit") return finish(new Error("thread stream ended"));
-					if (frame._tag !== "Chunk") return;
-					for (const value of Array.isArray(frame.values) ? frame.values : []) {
-						if (!value || typeof value !== "object") continue;
-						const v = value as { snapshot?: { projection?: Projection }; projection?: Projection };
-						const projection = v.snapshot?.projection ?? v.projection;
-						if (projection && typeof projection === "object") return finish(null, contextOf(projection));
-					}
-				} catch (error) {
-					finish(error as Error);
-				}
-			};
-			ws.onerror = () => finish(new Error("WebSocket error"));
-			ws.onclose = (event) => finish(new Error(`socket closed (${event.code})`));
+			stream = this.#rpc.stream(
+				"orchestration.subscribeThread",
+				{ threadId, acceptBoundedSnapshot: true, acceptCompactTurnItems: true, acceptDeferredWork: true },
+				{
+					onChunk: (values) => {
+						for (const value of values) {
+							if (!value || typeof value !== "object") continue;
+							const v = value as { snapshot?: { projection?: Projection }; projection?: Projection };
+							const projection = v.snapshot?.projection ?? v.projection;
+							if (projection && typeof projection === "object") return finish(null, contextOf(projection));
+						}
+					},
+					onEnd: (end) => finish(end.kind === "exit" ? new Error("thread stream ended") : end.error),
+				},
+			);
 		});
 	}
 }

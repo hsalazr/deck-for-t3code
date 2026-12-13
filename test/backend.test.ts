@@ -16,6 +16,7 @@ import {
 	loopbackOrigin,
 	needsRenewal,
 	readServerOrigin,
+	ServerOrigins,
 	SignedOutError,
 	T3Error,
 	TokenStore,
@@ -41,8 +42,11 @@ import {
 	type ShellSource,
 } from "../src/t3/monitor.ts";
 import { RpcAccess } from "../src/t3/rpc.ts";
+import { RpcSession } from "../src/t3/rpc-session.ts";
 import { ShellState, ShellStream, type PendingTask } from "../src/t3/shell-stream.ts";
-import { checkedKey, nextRefreshDelay, REFRESH_MAX_MS, REFRESH_MS } from "../src/t3/usage-monitor.ts";
+import { ScheduledMonitor } from "../src/t3/scheduled-monitor.ts";
+import { UpdatesMonitor, rpcUpdatesSource } from "../src/t3/updates-monitor.ts";
+import { checkedKey, nextRefreshDelay, REFRESH_MAX_MS, REFRESH_MS, UsageMonitor } from "../src/t3/usage-monitor.ts";
 
 const tmp = () => fs.mkdtemp(path.join(os.tmpdir(), "t3deck-test-"));
 const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -353,6 +357,84 @@ test("replace(): reloads the file before minting", async () => {
 	assert.equal(await tokens.replace(loc, "http://127.0.0.1:1", "rpc", "token-1"), "token-2");
 });
 
+test("credentials: an unchanged file is read once; one another copy of the plugin rewrote is read again", async (t) => {
+	const { tokens, loc } = await store();
+	await tokens.mint(loc, "http://127.0.0.1:1", "rpc");
+	const readFile = t.mock.method(fs, "readFile");
+	const reads = () => readFile.mock.calls.filter((c) => String(c.arguments[0]) === tokens.file("rpc")).length;
+	for (let i = 0; i < 3; i++) assert.equal(await tokens.token(loc, "http://127.0.0.1:1", "rpc"), "token-1");
+	assert.equal(reads(), 1, "parsed once, then served from memory");
+	// Another copy of the plugin renews: an atomic write, like TokenStore's own.
+	const tmpFile = `${tokens.file("rpc")}.other`;
+	await fs.writeFile(tmpFile, JSON.stringify(cred(Date.now(), 30 * DAY, { sessionId: "theirs", token: "their-token" })));
+	await fs.rename(tmpFile, tokens.file("rpc"));
+	assert.equal(await tokens.token(loc, "http://127.0.0.1:1", "rpc"), "their-token");
+	assert.equal(reads(), 2);
+	// Discarded: gone from memory too.
+	await tokens.discard(loc, "rpc");
+	assert.equal(await tokens.load("rpc"), null);
+});
+
+test("server origin: kept while the pid that wrote it lives, read again once it exits or is forgotten", async () => {
+	let reads = 0;
+	let port = 3773;
+	const alive = new Set([4242]);
+	const origins = new ServerOrigins({ read: async () => (reads++, { origin: `http://127.0.0.1:${port}`, pid: 4242 }), alive: (pid) => alive.has(pid) });
+	const loc: T3Location = { home: "/Users/me/.t3", cli: "/Users/me/.t3/bin/t3", custom: false };
+	for (let i = 0; i < 3; i++) assert.equal(await origins.get(loc), "http://127.0.0.1:3773");
+	assert.equal(reads, 1);
+	// T3 restarted on another port: the old pid is gone.
+	alive.delete(4242);
+	port = 3774;
+	assert.equal(await origins.get(loc), "http://127.0.0.1:3774");
+	alive.add(4242);
+	port = 3775;
+	origins.forget(loc);
+	assert.equal(await origins.get(loc), "http://127.0.0.1:3775");
+	assert.equal(reads, 3);
+	await rejectsWith(origins.get({ ...loc, home: "relative/.t3" }), (e) => reasonOf(e) === "bad-home");
+});
+
+test("monitor: MCP polls read no file while T3 runs; when its port stops answering the runtime file is read again", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+	const home = await t3Home({ origin: "http://127.0.0.1:3773", pid: process.pid });
+	const { tokens } = await store();
+	await tokens.mint(home, "http://127.0.0.1:3773", "mcp");
+	const ports: string[] = [];
+	let down = "";
+	t.mock.method(globalThis, "fetch", async (input: string | URL, init?: RequestInit) => {
+		const url = new URL(String(input));
+		ports.push(url.port);
+		if (url.port === down) throw new TypeError("fetch failed");
+		if (init?.method === "DELETE") return new Response(null, { status: 200 });
+		const body = JSON.parse(String(init?.body)) as { id?: number; method: string };
+		if (body.id === undefined) return new Response(null, { status: 202 });
+		const result = { structuredContent: { threads: [], projects: [], nextCursor: null } };
+		return Response.json({ jsonrpc: "2.0", id: body.id, result }, { headers: { "mcp-session-id": "s" } });
+	});
+	const m = new Monitor({ tokens, origins: new ServerOrigins() });
+	monitors.push(m);
+	m.configure({ t3Home: home.home });
+	m.start();
+	await m.refresh();
+	assert.equal(m.snapshot.connection.kind, "ok");
+	const readFile = t.mock.method(fs, "readFile");
+	await m.refresh();
+	assert.ok(ports.length > 2);
+	assert.deepEqual(readFile.mock.calls.map((c) => path.basename(String(c.arguments[0]))), [], "neither server-runtime.json nor credential.json re-read");
+
+	// T3 moved to another port (same pid): the old one fails once, then the file is read again.
+	await fs.writeFile(path.join(home.home, "userdata", "server-runtime.json"), JSON.stringify({ origin: "http://127.0.0.1:3774", pid: process.pid }));
+	down = "3773";
+	await m.refresh();
+	assert.notEqual(m.snapshot.connection.kind, "ok");
+	ports.length = 0;
+	await m.refresh();
+	assert.equal(m.snapshot.connection.kind, "ok");
+	assert.ok(ports.length > 0 && ports.every((p) => p === "3774"), `polled ${ports.join()}`);
+	m.stop();
+});
+
 test("withToken(): retries once with a new token; a rejected fresh token is sign-in-failed", async () => {
 	const { tokens, loc } = await store(fakeCli(), { cooldownMs: 60_000 });
 	// A token from an earlier run that T3 no longer accepts.
@@ -624,7 +706,7 @@ test("ShellState tolerates malformed items and fields", () => {
 
 test("ShellStream: state disappears on close; restart reconnects at once; bad frames are logged, not thrown", async () => {
 	const access = new FakeAccess();
-	const stream = new ShellStream(access as unknown as RpcAccess);
+	const stream = new ShellStream(new RpcSession(access as unknown as RpcAccess, { idleMs: 0 }));
 	const logs: string[] = [];
 	let changes = 0;
 	stream.on("log", (l) => logs.push(l));
@@ -671,7 +753,7 @@ test("ShellStream: state disappears on close; restart reconnects at once; bad fr
 test("ShellStream.kick(): after a failed connect, retries now instead of after the backoff", async () => {
 	const access = new FakeAccess();
 	access.fail = new T3Error("not-running", "T3 Code is not running");
-	const stream = new ShellStream(access as unknown as RpcAccess);
+	const stream = new ShellStream(new RpcSession(access as unknown as RpcAccess, { idleMs: 0 }));
 	const logs: string[] = [];
 	stream.on("log", (l) => logs.push(l));
 	stream.start();
@@ -684,6 +766,184 @@ test("ShellStream.kick(): after a failed connect, retries now instead of after t
 	assert.equal(access.opened.length, 1);
 	stream.stop();
 	await settle(5);
+});
+
+// ---------------------------------------------------------------- shared read-only socket
+
+/** Lets queued setImmediate work (fake socket opens, replies) run; no wall-clock wait. */
+const drain = async (n = 6) => {
+	for (let i = 0; i < n; i++) await new Promise((resolve) => setImmediate(resolve));
+};
+const requestsOn = (ws: FakeSocket) => ws.sent.filter((m) => (m as { _tag?: string })._tag === "Request") as { id: string; tag: string }[];
+const chunkFor = (requestId: string, ...values: unknown[]) => ({ _tag: "Chunk", requestId, values });
+const shellSnapshot = (...threads: unknown[]) => ({ kind: "snapshot", snapshot: { threads } });
+const notWorking: WatchTarget = { runKey: "r1", completedAt: null, working: false };
+
+test("rpc session: streams and calls share one socket, answers go by request id, a finished fetch interrupts only its own request", async (t) => {
+	const access = new FakeAccess();
+	const rpc = new RpcSession(access as unknown as RpcAccess, { idleMs: 0 });
+	const shell = new ShellStream(rpc);
+	const scheduled = new ScheduledMonitor(rpc);
+	t.after(() => (shell.stop(), scheduled.stop()));
+	const context = new ContextWatcher(rpc);
+	shell.start();
+	scheduled.setWanted(true);
+	scheduled.start();
+	const config = rpc.call("server.getConfig", {});
+	context.watch(new Map([["thread-a", notWorking]]));
+	const fetched = context.tick();
+	await drain();
+	assert.equal(access.opened.length, 1, "one socket, one ticket");
+	const ws = access.opened[0]!;
+	assert.deepEqual(
+		requestsOn(ws).map((r) => `${r.id} ${r.tag}`),
+		["1 orchestration.subscribeShell", "2 scheduledTasks.subscribe", "3 server.getConfig", "4 orchestration.subscribeThread"],
+	);
+	ws.deliver({ _tag: "Exit", requestId: "3", exit: { _tag: "Success", value: { environment: {} } } });
+	assert.deepEqual(await config, { environment: {} });
+	ws.deliver(chunkFor("1", shellSnapshot(shellThread("a"))));
+	ws.deliver(chunkFor("2", { tasks: [] }));
+	ws.deliver(chunkFor("4", { snapshot: { projection: { thread: { activeProviderThreadId: "p" }, providerThreads: [{ id: "p", contextUsage: { usedTokens: 5, maxTokens: 10 } }] } } }));
+	await fetched;
+	assert.equal(shell.connected, true);
+	assert.equal(scheduled.snapshot.state, "live");
+	assert.deepEqual(context.get("thread-a"), { used: 5, max: 10 });
+	const acks = ws.sent.filter((m) => (m as { _tag?: string })._tag === "Ack").map((m) => (m as { requestId: string }).requestId);
+	assert.deepEqual(acks, ["1", "2", "4"], "each chunk acked under its own request id");
+	assert.deepEqual(ws.sent.filter((m) => (m as { _tag?: string })._tag === "Interrupt"), [{ _tag: "Interrupt", requestId: "4" }]);
+	assert.equal(ws.closed, false, "the snapshot fetch ended without closing the others' socket");
+	// A late frame for the finished request goes nowhere.
+	ws.deliver(chunkFor("4", { snapshot: { projection: { providerThreads: [] } } }));
+	assert.deepEqual(context.get("thread-a"), { used: 5, max: 10 });
+	assert.throws(() => new RpcSession({ kind: "operate", open: async () => ws as unknown as WebSocket }), /read-only/, "the actions token keeps its own sockets");
+});
+
+test("rpc session: a dropped socket ends every stream, and each one re-subscribes on one new socket", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const access = new FakeAccess();
+	const rpc = new RpcSession(access as unknown as RpcAccess);
+	const shell = new ShellStream(rpc);
+	const scheduled = new ScheduledMonitor(rpc);
+	t.after(() => (shell.stop(), scheduled.stop()));
+	shell.start();
+	scheduled.setWanted(true);
+	scheduled.start();
+	await drain();
+	const first = access.opened[0]!;
+	first.deliver(chunkFor("1", shellSnapshot(shellThread("a"))));
+	first.deliver(chunkFor("2", { tasks: [] }));
+	assert.equal(shell.connected, true);
+
+	first.onclose?.({ code: 1006 });
+	assert.equal(shell.connected, false, "nothing stale stays");
+	assert.equal(scheduled.snapshot.state, "down");
+	t.mock.timers.tick(2_000);
+	await drain();
+	assert.equal(access.opened.length, 2);
+	const second = access.opened[1]!;
+	assert.deepEqual(requestsOn(second).map((r) => r.tag).sort(), ["orchestration.subscribeShell", "scheduledTasks.subscribe"]);
+	for (const r of requestsOn(second)) second.deliver(chunkFor(r.id, r.tag === "scheduledTasks.subscribe" ? { tasks: [] } : shellSnapshot(shellThread("b"))));
+	assert.equal(shell.connected, true);
+	assert.ok(shell.extras("b") && !shell.extras("a"), "the new socket's snapshot replaces the old one");
+	assert.equal(scheduled.snapshot.state, "live");
+});
+
+test("rpc session: a stream T3 ends, or a subscriber that throws, leaves the other streams and the socket alone", async (t) => {
+	const access = new FakeAccess();
+	const rpc = new RpcSession(access as unknown as RpcAccess, { idleMs: 0 });
+	const logs: string[] = [];
+	rpc.on("log", (l) => logs.push(l));
+	const shell = new ShellStream(rpc);
+	const scheduled = new ScheduledMonitor(rpc);
+	t.after(() => (shell.stop(), scheduled.stop()));
+	shell.start();
+	scheduled.setWanted(true);
+	scheduled.start();
+	const buggy = rpc.stream("orchestration.subscribeThread", { threadId: "x" }, {
+		onChunk: () => {
+			throw new Error("subscriber bug");
+		},
+		onEnd: () => undefined,
+	});
+	await drain();
+	const ws = access.opened[0]!;
+	ws.deliver(chunkFor("1", shellSnapshot(shellThread("a"))));
+	// An older T3 without scheduled tasks refuses that one request.
+	ws.deliver({ _tag: "Exit", requestId: "2", exit: { _tag: "Failure", cause: "unknown request tag" } });
+	ws.deliver(chunkFor("3", {}));
+	assert.equal(scheduled.snapshot.state, "down");
+	assert.ok(logs.some((l) => /subscriber bug/.test(l)));
+	assert.equal(ws.closed, false);
+	ws.deliver(chunkFor("1", { kind: "thread.updated", location: "active", thread: shellThread("b") }));
+	assert.equal(shell.connected, true);
+	assert.ok(shell.extras("a") && shell.extras("b"), "the shell stream kept going");
+	buggy.cancel();
+});
+
+test("rpc session: an Updates refresh sends both requests on one socket, which closes once idle for 5 s", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const access = new FakeAccess();
+	access.reply = (msg) =>
+		msg._tag === "Request"
+			? { _tag: "Exit", requestId: msg.id, exit: { _tag: "Success", value: msg.tag === "server.getConfig" ? { environment: { serverVersion: "0.1.16" }, providers: [] } : { version: "0.1.16" } } }
+			: undefined;
+	const rpc = new RpcSession(access as unknown as RpcAccess);
+	const updates = new UpdatesMonitor(rpcUpdatesSource(rpc));
+	const changed = new Promise((resolve) => updates.once("change", resolve));
+	updates.start();
+	updates.setWanted(true);
+	t.after(() => updates.stop());
+	await drain();
+	await changed;
+	assert.equal(updates.snapshot.ok, true);
+	assert.equal(access.opened.length, 1);
+	const ws = access.opened[0]!;
+	assert.deepEqual(requestsOn(ws).map((r) => `${r.id} ${r.tag}`), ["1 server.getConfig", "2 server.getNpmRelease"]);
+	t.mock.timers.tick(4_999);
+	assert.equal(ws.closed, false);
+	t.mock.timers.tick(1);
+	assert.equal(ws.closed, true, "no request left: the socket goes");
+});
+
+test("rpc session: a socket opened for another T3 home, or before a sign-out, is not reused", async () => {
+	let loc: T3Location = { home: "/Users/me/.t3", cli: "/Users/me/.t3/bin/t3", custom: false };
+	const access = Object.assign(new FakeAccess(), { location: () => loc });
+	const rpc = new RpcSession(access as unknown as RpcAccess, { idleMs: 0 });
+	const ended: string[] = [];
+	rpc.stream("orchestration.subscribeShell", {}, { onChunk: () => undefined, onEnd: (end) => ended.push(end.kind) });
+	await drain();
+	const first = access.opened[0]!;
+	loc = { ...loc, home: "/Users/me/.t3-dev", cli: "/Users/me/.t3-dev/bin/t3" };
+	const call = rpc.call("server.getConfig", {});
+	assert.equal(first.closed, true, "the old home's socket is dropped");
+	assert.deepEqual(ended, ["closed"], "and its streams end, to resubscribe on the new one");
+	await drain();
+	assert.equal(access.opened.length, 2);
+	access.opened[1]!.deliver({ _tag: "Exit", requestId: "1", exit: { _tag: "Success", value: 1 } });
+	assert.equal(await call, 1);
+	access.tokens.signedOut = true;
+	access.fail = new SignedOutError();
+	const refused = rpc.call("server.getConfig", {});
+	assert.equal(access.opened[1]!.closed, true, "signed out: the socket authenticated before goes");
+	await assert.rejects(refused, SignedOutError);
+	access.tokens.signedOut = false;
+});
+
+test("usage: when no socket can be opened the refresh fails once, with no getConfig retry", async () => {
+	let attempts = 0;
+	const rpc = new RpcSession({ open: async () => (attempts++, Promise.reject(new T3Error("not-running", "T3 Code is not running"))) }, { idleMs: 0 });
+	const usage = new UsageMonitor(rpc);
+	const logs: string[] = [];
+	usage.on("log", (l) => logs.push(l));
+	const changed = new Promise((resolve) => usage.once("change", resolve));
+	usage.start();
+	usage.setWanted(true);
+	await changed;
+	usage.stop();
+	assert.equal(attempts, 1);
+	assert.equal(usage.snapshot.ok, false);
+	assert.match(usage.snapshot.detail ?? "", /not running/);
+	assert.ok(!logs.some((l) => /using server.getConfig/.test(l)));
 });
 
 // ---------------------------------------------------------------- monitor (items 9-15)
@@ -1296,7 +1556,7 @@ test("ContextWatcher: errors back off and retry; unwatched threads are pruned af
 	let fail = true;
 	let clock = 1_000_000;
 	const fetches: string[] = [];
-	const watcher = new ContextWatcher({} as RpcAccess, {
+	const watcher = new ContextWatcher({} as RpcSession, {
 		now: () => clock,
 		fetch: async (id) => {
 			fetches.push(id);

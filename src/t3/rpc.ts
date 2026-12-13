@@ -10,7 +10,17 @@
  */
 import { randomUUID } from "node:crypto";
 
-import { ActionsDisabledError, defaultTokens, loopbackOrigin, readServerOrigin, T3Error, type CredentialKind, type T3Location, type TokenStore } from "./auth.ts";
+import {
+	ActionsDisabledError,
+	defaultOrigins,
+	defaultTokens,
+	loopbackOrigin,
+	T3Error,
+	type CredentialKind,
+	type ServerOrigins,
+	type T3Location,
+	type TokenStore,
+} from "./auth.ts";
 
 export class RpcAuthError extends Error {}
 
@@ -21,28 +31,38 @@ export class RpcAccess {
 	readonly location: () => T3Location;
 	readonly kind: CredentialKind;
 	readonly tokens: TokenStore;
+	readonly origins: ServerOrigins;
 
-	constructor(location: () => T3Location, kind: CredentialKind = "rpc", opts: { tokens?: TokenStore } = {}) {
+	constructor(location: () => T3Location, kind: CredentialKind = "rpc", opts: { tokens?: TokenStore; origins?: ServerOrigins } = {}) {
 		this.location = location;
 		this.kind = kind;
 		this.tokens = opts.tokens ?? defaultTokens;
+		this.origins = opts.origins ?? defaultOrigins;
 	}
 
 	/**
 	 * Opens an authenticated socket. When T3 rejects the token, first reloads
 	 * the credential file (another component may have just minted), then mints.
+	 * The origin comes from memory while T3's server pid lives; when it can't
+	 * be reached, it is read from server-runtime.json again next time.
 	 */
 	async open(): Promise<WebSocket> {
 		if (this.kind === "operate" && !this.tokens.actionsEnabled) throw new ActionsDisabledError();
 		const loc = this.location();
-		const origin = await readServerOrigin(loc);
-		const ticket = await this.tokens.withToken(
-			loc,
-			origin,
-			this.kind,
-			(token) => this.#ticket(origin, token),
-			(error) => error instanceof RpcAuthError,
-		);
+		const origin = await this.origins.get(loc);
+		let ticket: string;
+		try {
+			ticket = await this.tokens.withToken(
+				loc,
+				origin,
+				this.kind,
+				(token) => this.#ticket(origin, token),
+				(error) => error instanceof RpcAuthError,
+			);
+		} catch (error) {
+			if (error instanceof T3Error && (error.reason === "not-running" || error.reason === "server-error")) this.origins.forget(loc);
+			throw error;
+		}
 		const url = new URL("/ws", origin);
 		url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
 		url.searchParams.set("orchestrationProtocol", "2");

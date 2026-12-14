@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
 import { MIN_FONT_PX, renderUsageKey, usageTitle } from "../src/render.ts";
 import type { RpcAccess } from "../src/t3/rpc.ts";
-import { driverName, parseHubs, parseProviders, parseResetCredits, readConfigStream, UsageMonitor, type UsageSnapshot } from "../src/t3/usage-monitor.ts";
+import { RpcSession } from "../src/t3/rpc-session.ts";
+import { driverName, hubAccounts, parseHubs, parseProviders, parseResetCredits, readConfigStream, UsageMonitor, type UsageSnapshot } from "../src/t3/usage-monitor.ts";
 import { defaultMetric, DRIVER_COLORS, emptyState, formatDuration, hubDescription, hubKey, metricsOf, pace, pickMetric, providerBrandColor, providerCode, type UsageMetric, type UsageWindow } from "../src/usage.ts";
 
 const WEEK = 10080;
@@ -96,7 +97,7 @@ test("short provider codes and compact titles keep multi-provider windows distin
 	assert.equal(usageTitle(m("Codex Enterprise", "Codex Enterprise · Standard Models · Weekly", hub("Enterprise"))), "CDX ENT WK");
 });
 
-test("provider brand color mode colors the bar and ring by provider while keeping stale grey", () => {
+test("provider brand color mode colors the bar and ring by provider; a stale key says STALE in both styles and never passes for a live grey provider", () => {
 	const claude: UsageMetric = { key: "claudeAgent:seven_day", provider: "Claude", driver: "claudeAgent", label: "Weekly", window: week(37, 5) };
 	const agy: UsageMetric = { key: "antigravity:gemini_5h", provider: "Antigravity", driver: "antigravity", label: "Gemini Models · 5-hour", window: week(81, 0.1, { windowDurationMins: 300 }) };
 	assert.equal(providerBrandColor(claude), DRIVER_COLORS.claudeAgent);
@@ -112,7 +113,17 @@ test("provider brand color mode colors the bar and ring by provider while keepin
 	assert.ok(agyBar.includes(">AGY GEMINI 5H<"));
 	assert.ok(agyRing.includes(`stroke="${DRIVER_COLORS.antigravity}"`), "Antigravity ring uses Antigravity violet");
 	assert.ok(!agyStale.includes(DRIVER_COLORS.antigravity), "stale key falls back to grey");
-	for (const svg of [claudeBar, agyBar, agyRing, agyStale]) assert.ok(fontSizes(svg).every((n) => n >= MIN_FONT_PX));
+	// Stale says so in words in both styles, the last % still there; Cursor's grey brand fill is never what a stale key draws.
+	const cursor: UsageMetric = { key: "cursor:weekly", provider: "Cursor", driver: "cursor", label: "Weekly", window: week(48, 4) };
+	const draw = (m: UsageMetric, ok: boolean, style: "bar" | "ring") => renderUsageKey({ metric: m, pace: pace(m.window, now), ok, loading: false, style, providerColor: true });
+	const agyRingStale = draw(agy, false, "ring");
+	for (const svg of [agyStale, agyRingStale, draw(cursor, false, "bar"), draw(cursor, false, "ring")]) {
+		assert.ok(svg.includes(">STALE<"), "a STALE label, not just grey");
+		assert.ok(!svg.includes(DRIVER_COLORS.cursor), "no live grey fill");
+	}
+	assert.ok(agyRingStale.includes(">81%<"), "the ring keeps the last % under the label");
+	for (const style of ["bar", "ring"] as const) assert.ok(!draw(cursor, true, style).includes("STALE") && draw(cursor, true, style).includes(DRIVER_COLORS.cursor), "live Cursor: its grey, no label");
+	for (const svg of [claudeBar, agyBar, agyRing, agyStale, agyRingStale]) assert.ok(fontSizes(svg).every((n) => n >= MIN_FONT_PX));
 });
 
 test("T3 0.1.15 fields: needsUsageAccess empty state and HTTP quotaAccounts", () => {
@@ -447,7 +458,7 @@ class StreamAccess {
 
 const refreshed = (m: UsageMonitor): Promise<UsageSnapshot> => new Promise((resolve) => m.once("change", resolve));
 const run = async (access: StreamAccess, steps: number): Promise<{ m: UsageMonitor; snaps: UsageSnapshot[] }> => {
-	const m = new UsageMonitor(access as unknown as RpcAccess, { hubGraceMs: 30 });
+	const m = new UsageMonitor(new RpcSession(access as unknown as RpcAccess, { idleMs: 0 }), { hubGraceMs: 30 });
 	const snaps: UsageSnapshot[] = [];
 	m.start();
 	for (let i = 0; i < steps; i++) {
@@ -488,8 +499,15 @@ test("monitor: an older server sends no sources event; providers show, hub accou
 	}]);
 	const { snaps } = await run(access, 2);
 	assert.equal(snaps[0]!.providers.length, 6);
+	assert.ok(snaps[0]!.providers.every((p) => !p.stale));
 	assert.equal(snaps[1]!.ok, true);
 	assert.equal(snaps[1]!.providers.length, 6, "no news from the hub side keeps the last accounts");
+	// ...but as stale: the providers refreshed, the hub didn't, so its accounts must not read as current.
+	assert.deepEqual(snaps[1]!.providers.map((p) => p.stale === true), [false, true, true, true, true, true]);
+	assert.equal(metricsOf(snaps[1]!.providers).find((m) => m.hub)?.stale, true, "the key's metric carries it");
+	// A hub that reports an error: whatever accounts it still lists are stale; other hubs' aren't.
+	const failing = parseHubs([...hubPayload(), { id: "old-hub", label: "Old Hub", error: "unreachable", accounts: [{ id: "x.json", usageLimits: { windows: [win("primary")] } }] }]);
+	assert.deepEqual(hubAccounts(failing, true).map((a) => `${a.hub!.sourceId}:${a.stale === true}`).filter((x, i, all) => all.indexOf(x) === i), ["acme-hub:false", "old-hub:true"]);
 	// An empty set, on the other hand, is news.
 	const empty = new StreamAccess([(_r, d) => { d(chunk(snapshotEvent([claudeProvider]))); d(chunk(sourcesEvent([]))); }]);
 	assert.deepEqual((await run(empty, 1)).snaps[0]!.providers.map((p) => p.instanceId), ["claudeAgent"]);
@@ -520,16 +538,63 @@ test("monitor: when both fail the key goes stale but keeps what it had", async (
 	assert.equal(snaps[1]!.providers.length, 6);
 });
 
+test("monitor: losing T3 marks the readings stale at once, not at the next refresh; T3 coming back refreshes, even mid-refresh", async () => {
+	// Mocked timers: the refresh after a held one is due at once; the regular one only after REFRESH_MS.
+	mock.timers.enable({ apis: ["setTimeout"] });
+	let hold: (() => void) | undefined;
+	let n = 0;
+	const access = new StreamAccess([(_r, d) => {
+		const answer = () => { d(chunk(snapshotEvent([claudeProvider]))); d(chunk(sourcesEvent([]))); };
+		if (++n === 2) hold = answer;
+		else answer();
+	}]);
+	const m = new UsageMonitor(new RpcSession(access as unknown as RpcAccess, { idleMs: 0 }), { hubGraceMs: 30 });
+	const flush = () => new Promise((r) => setImmediate(r));
+	try {
+		m.start();
+		const first = refreshed(m);
+		m.setWanted(true);
+		assert.equal((await first).ok, true);
+		const seen: UsageSnapshot[] = [];
+		m.on("change", (s) => seen.push(s));
+		m.setOnline(false);
+		assert.equal(m.snapshot.ok, false, "stale the moment the thread monitor loses T3");
+		assert.equal(m.snapshot.providers.length, 1, "the last reading stays for the key to show as stale");
+		assert.equal(seen.length, 1, "keys redraw now");
+		m.setOnline(false);
+		assert.equal(seen.length, 1, "nothing new to say");
+		assert.equal(access.sockets.length, 1, "no request of its own while T3 is away");
+		// A refresh still in flight when T3 comes back: another one follows it, so the key isn't left on an answer from before.
+		m.refresh();
+		await flush();
+		await flush();
+		assert.ok(hold, "second request is waiting");
+		m.setOnline(true);
+		assert.equal(access.sockets.length, 2, "never two at once");
+		const held = refreshed(m);
+		hold!();
+		await held;
+		mock.timers.tick(0);
+		assert.equal(access.sockets.length, 3, "asked again as soon as the held one ended");
+		assert.equal((await refreshed(m)).ok, true);
+	} finally {
+		m.stop();
+		mock.timers.reset();
+	}
+});
+
 test("readConfigStream: a snapshot alone resolves after the grace wait; no snapshot is an error; malformed frames are ignored", async () => {
 	const lone = new StreamSocket((_r, d) => { d("not json"); d({ _tag: "Ping" }); d(chunk(null, 5, { type: "other" }, snapshotEvent([claudeProvider]))); });
-	const p = readConfigStream(lone as unknown as WebSocket, 20);
+	const p = readConfigStream(new RpcSession({ open: async () => lone as unknown as WebSocket }, { idleMs: 0 }), 20);
+	await new Promise((r) => setImmediate(r));
 	lone.onopen?.();
 	const read = await p;
 	assert.equal(read.hub, undefined);
 	assert.equal(read.providers.length, 1);
 	assert.ok(lone.sent.some((f) => f._tag === "Pong"));
 	const none = new StreamSocket((_r, d) => d({ _tag: "Exit", requestId: "1", exit: { _tag: "Success", value: null } }));
-	const q = readConfigStream(none as unknown as WebSocket, 20);
+	const q = readConfigStream(new RpcSession({ open: async () => none as unknown as WebSocket }, { idleMs: 0 }), 20);
+	await new Promise((r) => setImmediate(r));
 	none.onopen?.();
 	await assert.rejects(q, /ended/);
 });

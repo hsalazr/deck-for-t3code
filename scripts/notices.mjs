@@ -7,7 +7,8 @@
  *
  * The bundle (rollup.config.mjs) inlines the runtime imports of src/, which are
  * @elgato/streamdeck (and @elgato/utils, a type-only import in actions.ts) plus
- * their dependencies. This walks `dependencies` from those roots through
+ * their dependencies, except `ws`, which rollup aliases to src/ws-shim.ts
+ * (Node's built-in WebSocket). This walks `dependencies` from those roots through
  * node_modules, so a dependency bump is picked up on the next run. The output
  * goes to the repo root and into the plugin folder (so it ships in the package).
  * Output is deterministic: no dates, sorted by name. Run it after `npm ci`,
@@ -22,6 +23,8 @@ const PLUGIN_DIR = "io.github.hsalazr.deck-for-t3code.sdPlugin";
 const OUTPUTS = [path.join(ROOT, "THIRD_PARTY_NOTICES.md"), path.join(ROOT, PLUGIN_DIR, "THIRD_PARTY_NOTICES.md")];
 /** The packages src/ imports at runtime. Everything they depend on comes along. */
 export const ROOTS = ["@elgato/streamdeck", "@elgato/utils"];
+/** Packages replaced at bundle time (see rollup.config.mjs) and therefore not shipped in bin/plugin.js. */
+export const EXCLUDED = new Set(["ws"]);
 
 /** Finds `name` the way Node would from `fromDir`: the nearest node_modules up the tree. */
 function locate(name, fromDir) {
@@ -35,9 +38,10 @@ function locate(name, fromDir) {
 const LICENSE_FILE = /^(licen[sc]e|copying|notice)(\.|$|-)/i;
 
 /** All bundled packages as `{name, version, license, text}`, sorted by name then version. */
-export function collect(root = ROOT, roots = ROOTS) {
+export function collect(root = ROOT, roots = ROOTS, excluded = EXCLUDED) {
 	const found = new Map();
 	const visit = (name, fromDir) => {
+		if (excluded.has(name)) return;
 		const dir = locate(name, fromDir);
 		if (!dir) throw new Error(`${name} is not installed (run npm ci first)`);
 		const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));

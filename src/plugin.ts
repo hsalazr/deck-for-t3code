@@ -11,6 +11,7 @@ import { ContextWatcher } from "./t3/context-watcher.ts";
 import { collapseRepeats, describe, redact, redactLogger } from "./t3/log.ts";
 import { Monitor, signOutReply, type MonitorSettings } from "./t3/monitor.ts";
 import { RpcAccess } from "./t3/rpc.ts";
+import { RpcSession } from "./t3/rpc-session.ts";
 import { ScheduledMonitor } from "./t3/scheduled-monitor.ts";
 import { ShellStream } from "./t3/shell-stream.ts";
 import { UpdatesMonitor, rpcUpdatesSource } from "./t3/updates-monitor.ts";
@@ -28,9 +29,11 @@ process.on("uncaughtException", (error) => streamDeck.logger.error(redact(`uncau
 process.on("unhandledRejection", (reason) => streamDeck.logger.error(redact(`unhandled rejection: ${describe(reason)}`)));
 
 const tokens = defaultTokens;
-const monitor = new Monitor({ tokens });
-// Threads over MCP; background work (live) and usage limits over the /ws RPC socket.
-const rpc = new RpcAccess(() => monitor.location, "rpc", { tokens });
+// On standby until a key that shows threads appears: nothing is polled, streamed or minted for decks without one.
+const monitor = new Monitor({ tokens, standby: true });
+// Threads over MCP; background work (live), context, usage limits, updates, scheduled tasks and
+// the dictation shortcut as requests on one shared /ws RPC socket with the read-only token.
+const rpc = new RpcSession(new RpcAccess(() => monitor.location, "rpc", { tokens }));
 const shell = new ShellStream(rpc);
 monitor.attachShell(shell);
 const context = new ContextWatcher(rpc);
@@ -41,9 +44,9 @@ const usage = new UsageMonitor(rpc);
 const commands = new ThreadCommands(new RpcAccess(() => monitor.location, "operate", { tokens }), () => tokens.actionsEnabled);
 // This Mac's own load, memory and disk space, for Machine keys (read from the OS, not T3).
 const machine = new MachineMonitor();
-// T3 Code and provider CLI updates, over the same read-only socket as usage limits.
+// T3 Code and provider CLI updates, over the same read-only socket.
 const updates = new UpdatesMonitor(rpcUpdatesSource(rpc));
-// Scheduled tasks: a stream on the same read-only socket, open only while a Scheduled key is on a deck.
+// Scheduled tasks: a stream on the same read-only socket, only while a Scheduled key is on a deck.
 const scheduled = new ScheduledMonitor(rpc);
 const deck = new Deck(monitor, usage, commands, undefined, machine, updates, scheduled);
 runtime.deck = deck;
@@ -53,7 +56,7 @@ deck.attachDictation(new Dictation({ getConfig: rpcUpdatesSource(rpc).getConfig 
 // A closed T3 makes the shell stream and the usage monitor report the same failure every ~30 s;
 // log it once, then once more with a count after 10 minutes.
 const logOnce = collapseRepeats(log);
-for (const [name, source] of Object.entries({ monitor, usage, shell, context, tokens, machine, updates, scheduled })) source.on("log", (line: string) => logOnce(name, line));
+for (const [name, source] of Object.entries({ monitor, rpc, usage, shell, context, tokens, machine, updates, scheduled })) source.on("log", (line: string) => logOnce(name, line));
 
 let lastConnection = "";
 monitor.on("change", (snapshot) => {

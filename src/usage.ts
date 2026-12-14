@@ -61,6 +61,8 @@ export interface UsageProvider {
 	unavailable?: UsageUnavailable;
 	/** Set for an account served through a hub; then `instanceId` is `hubKey(...)`. */
 	hub?: HubAccount;
+	/** Kept from an earlier refresh because this one couldn't read it (its hub failed or didn't answer). */
+	stale?: true;
 }
 
 export interface UsageMetric {
@@ -74,6 +76,8 @@ export interface UsageMetric {
 	checkedAt?: string;
 	credits?: ResetCredits;
 	hub?: HubAccount;
+	/** The provider's `stale`: an old reading, never to be shown as current. */
+	stale?: true;
 }
 
 export type PaceState = "ahead" | "on" | "under" | "unknown";
@@ -136,6 +140,7 @@ export function metricsOf(providers: readonly UsageProvider[]): UsageMetric[] {
 				checkedAt: p.checkedAt,
 				credits: p.resetCredits,
 				hub: p.hub,
+				...(p.stale ? { stale: true as const } : {}),
 			});
 		}
 	}

@@ -8,7 +8,7 @@ import { CONFIRM_HOLD_MS, Deck, type DeckHost, type KeyKind, type KeySettings } 
 import type { ThreadCard } from "../src/model.ts";
 import type { ThreadCommands } from "../src/t3/commands.ts";
 import type { Connection, Monitor, Snapshot } from "../src/t3/monitor.ts";
-import type { UsageMonitor } from "../src/t3/usage-monitor.ts";
+import type { UsageMonitor, UsageSnapshot } from "../src/t3/usage-monitor.ts";
 import type { MachineMonitor, MachineSnapshot } from "../src/machine.ts";
 import type { UpdatesMonitor } from "../src/t3/updates-monitor.ts";
 import type { ScheduledMonitor } from "../src/t3/scheduled-monitor.ts";
@@ -26,6 +26,8 @@ class FakeMonitor extends EventEmitter {
 	snapshot: Snapshot = { connection: { kind: "ok" }, cards: new Map(), visible: [], projectNames: new Map([["p", "proj"]]) };
 	calls: string[] = [];
 	deckThreads: string[] = [];
+	/** What the deck said each time it changed its mind about wanting threads. */
+	wanted: boolean[] = [];
 	location = { home: "/tmp/t3", cli: "/tmp/t3/bin/t3", custom: true };
 	setCards(cards: ThreadCard[], connection: Connection = { kind: "ok" }): void {
 		this.snapshot = { ...this.snapshot, connection, cards: new Map(cards.map((c) => [c.threadId, c])), visible: cards };
@@ -33,6 +35,9 @@ class FakeMonitor extends EventEmitter {
 	}
 	setDeckThreads(ids: Iterable<string>): void {
 		this.deckThreads = [...ids];
+	}
+	setWanted(on: boolean): void {
+		if (this.wanted.at(-1) !== on) this.wanted.push(on);
 	}
 	ack(id: string): void {
 		this.calls.push(`ack:${id}`);
@@ -44,9 +49,13 @@ class FakeMonitor extends EventEmitter {
 }
 
 class FakeUsage extends EventEmitter {
-	snapshot = { providers: [], ok: true, fetchedAt: 1, detail: "" };
+	snapshot: Partial<UsageSnapshot> = { providers: [], ok: true, fetchedAt: 1, detail: "" };
+	online: boolean[] = [];
 	setWanted(): void {}
 	refresh(): void {}
+	setOnline(online: boolean): void {
+		this.online.push(online);
+	}
 }
 
 class FakeCommands {
@@ -424,6 +433,16 @@ test("stop: a hold that started on one run never interrupts the next run that be
 	assert.deepEqual(stop.events, ["alert"]);
 });
 
+test("overview and Back don't count a thread on a machine that stopped answering as needing you or working", async () => {
+	const ov = add("overview", fakeAction("ov", 0));
+	monitor.setCards([card("t1", { state: "idle" }), card("t2", { state: "idle" })]);
+	const idle = ov.last();
+	monitor.setCards([card("t1", { state: "input", environmentId: "env-linux" }), card("t2", { state: "idle" })]);
+	assert.notEqual(ov.last(), idle, "a live thread that needs you shows");
+	monitor.setCards([card("t1", { state: "input", environmentId: "env-linux", linkLost: true }), card("t2", { state: "working", environmentId: "env-linux", linkLost: true })]);
+	assert.equal(ov.last(), idle, "link-lost threads leave the counts alone");
+});
+
 test("overview: tap opens the Threads page and dismisses nothing; hold 0.8 s clears all; letting go early cancels", async () => {
 	const ov = add("overview", fakeAction("ov", 0));
 	monitor.setCards([card("t1", { state: "done" })]);
@@ -659,6 +678,25 @@ test("context watching covers the focused thread of the Thread Actions page, on 
 	assert.deepEqual(monitor.deckThreads, []);
 });
 
+test("thread monitor: wanted while a key that shows threads is on a deck; not for Usage, Machine, Updates or a Dictate key on the open thread", () => {
+	add("usage", fakeAction("u", 1));
+	add("machine", fakeAction("m", 2));
+	add("updates", fakeAction("up", 3));
+	add("dictate", fakeAction("d", 4));
+	assert.deepEqual(monitor.wanted, [false]);
+	deck.updateSettings("d", { dictateThread: "urgent" });
+	assert.deepEqual(monitor.wanted, [false, true], "a Dictate key on the most urgent thread reads the thread list");
+	deck.updateSettings("d", {});
+	assert.equal(monitor.wanted.at(-1), false);
+	const kinds: [KeyKind, KeySettings][] = [["thread", {}], ["overview", {}], ["back", {}], ["action", { action: "stop" }], ["scheduled", {}]];
+	for (const [kind, settings] of kinds) {
+		add(kind, fakeAction(kind, 5), settings);
+		assert.equal(monitor.wanted.at(-1), true, kind);
+		deck.remove(kind);
+		assert.equal(monitor.wanted.at(-1), false, kind);
+	}
+});
+
 class FakeMachine extends EventEmitter {
 	snapshot: MachineSnapshot | undefined;
 	wanted: [boolean, string[]][] = [];
@@ -849,6 +887,30 @@ function scheduledDeck(scheduled: FakeScheduled, settings: KeySettings = {}) {
 	d.add("scheduled", key as never, settings);
 	return { d, key };
 }
+
+test("usage key: STALE as soon as the thread monitor loses T3 (refreshing when it's back), and for a hub account the last refresh couldn't read", async () => {
+	const usage = new FakeUsage();
+	const own = { instanceId: "claudeAgent", driver: "claudeAgent", displayName: "Claude", windows: [{ id: "seven_day", label: "Weekly", usedPercent: 40 }] };
+	const hubbed = { instanceId: "~hub:acme:a:", driver: "codex", displayName: "Codex Plus", windows: [{ id: "primary", label: "Weekly", usedPercent: 70 }], hub: { sourceId: "acme", hubLabel: "Acme Hub", driver: "Codex", name: "a", plan: "Plus" }, stale: true as const };
+	usage.snapshot = { providers: [own, hubbed], ok: true, fetchedAt: 1, detail: "" };
+	const d = new Deck(monitor as unknown as Monitor, usage as unknown as UsageMonitor, commands as unknown as ThreadCommands, host);
+	const mine = fakeAction("u1", 1);
+	const theirs = fakeAction("u2", 2);
+	try {
+		d.add("usage", mine as never, {});
+		d.add("usage", theirs as never, { metric: "~hub:acme:a::primary" });
+		await flush();
+		assert.ok(!mine.last().includes("STALE") && mine.last().includes(">40<"), "a fresh provider reads as current");
+		assert.ok(theirs.last().includes(">STALE<") && theirs.last().includes(">70<"), "the hub's old reading says STALE though the snapshot is ok");
+		monitor.setCards([], { kind: "connecting" });
+		assert.deepEqual(usage.online, [], "still connecting (plugin start) is not offline");
+		monitor.setCards([], { kind: "offline", detail: "", reason: "not-running" });
+		monitor.setCards([], { kind: "ok" });
+		assert.deepEqual(usage.online.slice(-2), [false, true], "the usage monitor hears T3 go and come back");
+	} finally {
+		d.dispose();
+	}
+});
 
 test("scheduled key: the stream is open only while one is on a deck", async () => {
 	const scheduled = new FakeScheduled();

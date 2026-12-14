@@ -5,6 +5,7 @@
 // Uses the plugin's read-only "rpc" token; mints one only with --sign-in.
 import { defaultTokens, locate } from "../src/t3/auth.ts";
 import { RpcAccess } from "../src/t3/rpc.ts";
+import { RpcSession } from "../src/t3/rpc-session.ts";
 import { UsageMonitor } from "../src/t3/usage-monitor.ts";
 import { defaultMetric, hubDescription, metricsOf, pace, type UsageProvider } from "../src/usage.ts";
 
@@ -14,7 +15,7 @@ if (!process.argv.includes("--sign-in") && !(await defaultTokens.has("rpc"))) {
 	process.exit(2);
 }
 
-const u = new UsageMonitor(new RpcAccess(() => locate()));
+const u = new UsageMonitor(new RpcSession(new RpcAccess(() => locate())));
 u.on("log", (l) => console.error("log:", l));
 
 const tickets = (p: UsageProvider): string => {

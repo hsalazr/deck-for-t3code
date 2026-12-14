@@ -348,6 +348,24 @@ test("the real reader works on this Mac", { skip: process.platform !== "darwin" 
 	await assert.rejects(systemReader.disk("relative/path"));
 });
 
+test("memory pressure shows as a shape, not only a colour, on the Summary and Memory keys", () => {
+	// The same 24% used can be normal, under pressure or critical: only the kernel's level differs.
+	const at = (pressure: 1 | 2 | 4): MachineSnapshot => snapshot({ memory: { freePercent: 76, pressure, totalBytes: 32 * GIB, swapUsedBytes: 0 } });
+	const levels = { 1: "ok", 2: "busy", 4: "high" } as const;
+	for (const stat of ["memory", "summary"] as const) {
+		for (const style of ["glance", "detailed"] as const) {
+			for (const pressure of [1, 2, 4] as const) {
+				const svg = renderMachineKey({ stat, sample: at(pressure), path: "/", style });
+				const found = (["ok", "busy", "high"] as const).filter((l) => svg.includes(`id="level-${l}"`));
+				if (stat === "summary") assert.ok(found.includes(levels[pressure]), `${stat} ${style}: the memory row/column carries its level's shape`);
+				else if (style === "glance") assert.deepEqual(found, [levels[pressure]], `${stat} ${style}: exactly its level's shape`);
+			}
+		}
+	}
+	const shapes = new Set([1, 2, 4].map((p) => renderMachineKey({ stat: "memory", sample: at(p as 1 | 2 | 4), path: "/", style: "glance" }).match(/<g id="level-\w+">(<\w+)/)?.[1]));
+	assert.deepEqual([...shapes].sort(), ["<circle", "<path", "<rect"], "circle, triangle and square are three different outlines");
+});
+
 test("glance style: the Usage ring's size and layout, one number in the middle", () => {
 	const cpu = renderMachineKey({ stat: "cpu", sample: snapshot({ cpu: hybrid(93, 100) }), path: "/", style: "glance" });
 	assertLegible(cpu);

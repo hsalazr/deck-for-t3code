@@ -24,6 +24,13 @@ export default {
 				this.addWatchFile(`${sdPlugin}/manifest.json`);
 			},
 		},
+		{
+			name: "ws-builtin-shim",
+			resolveId(source) {
+				if (source === "ws") return path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), "src/ws-shim.ts");
+				return null;
+			},
+		},
 		typescript({ mapRoot: isWatching ? "./" : undefined, noEmit: false, include: ["src/**/*.ts"] }),
 		nodeResolve({ browser: false, exportConditions: ["node"], preferBuiltins: true }),
 		commonjs(),

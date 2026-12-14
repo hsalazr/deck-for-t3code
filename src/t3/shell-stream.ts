@@ -4,16 +4,20 @@
  * Subscribes to `orchestration.subscribeShell`, the stream behind T3's
  * sidebar. Each thread shell carries `pendingBackgroundTasks`, T3's own
  * list of work a thread is waiting on after its turn ended: subagents,
- * background commands, monitors and pull-request watches. The socket stays
- * open; T3 pushes `thread.updated` events as they happen.
+ * background commands, monitors and pull-request watches. The stream stays
+ * open (on the shared read-only socket, see `rpc-session.ts`); T3 pushes
+ * `thread.updated` events as they happen.
  *
- * While the socket is down everything it reported is dropped, so stale
+ * While the stream is down everything it reported is dropped, so stale
  * background work, running turns or limit pauses never show.
+ *
+ * It is open only while wanted: the monitor's standby (no key shows threads)
+ * closes it, and coming back subscribes again at once.
  */
 import { EventEmitter } from "node:events";
 
 import type { GoalStatus, GoalSummary, PullRequestStatus, PullRequestSummary } from "../model.ts";
-import { closeQuietly, handleFrame, request, type RpcAccess } from "./rpc.ts";
+import type { RpcSession, RpcStream } from "./rpc-session.ts";
 
 export interface PendingTask {
 	taskId: string;
@@ -186,28 +190,31 @@ export class ShellState {
 
 const RECONNECT_MIN_MS = 2_000;
 const RECONNECT_MAX_MS = 30_000;
-/** A socket that opened but sent no snapshot by then is given up on. */
+/** A subscription that sent no snapshot by then is given up on. */
 const FIRST_CHUNK_TIMEOUT_MS = 20_000;
 
 export class ShellStream extends EventEmitter<{ change: []; log: [string] }> implements ShellView {
-	readonly #rpc: RpcAccess;
+	readonly #rpc: RpcSession;
 	readonly #state = new ShellState();
-	#ws: WebSocket | undefined;
+	/** The subscription, from the moment it is asked for (the socket may still be opening). */
+	#stream: RpcStream | undefined;
 	#running = false;
-	/** A connect attempt is waiting on `RpcAccess.open()`. */
-	#opening = false;
-	/** Bumped by every connect, restart and stop; stale sockets and attempts check it and bow out. */
+	/** Some key shows threads (the monitor isn't on standby). */
+	#wanted = true;
+	/** Bumped by every connect, restart and stop; stale callbacks check it and bow out. */
 	#generation = 0;
 	#retryMs = RECONNECT_MIN_MS;
 	#timer: NodeJS.Timeout | undefined;
+	/** Gives up on a subscription that sends nothing. */
+	#firstChunk: NodeJS.Timeout | undefined;
 	#connected = false;
 
-	constructor(rpc: RpcAccess) {
+	constructor(rpc: RpcSession) {
 		super();
 		this.#rpc = rpc;
 	}
 
-	/** A snapshot arrived on the current socket and it is still open. */
+	/** A snapshot arrived on the current subscription and it is still open. */
 	get connected(): boolean {
 		return this.#connected;
 	}
@@ -215,36 +222,45 @@ export class ShellStream extends EventEmitter<{ change: []; log: [string] }> imp
 	start(): void {
 		if (this.#running) return;
 		this.#running = true;
-		void this.#connect();
+		this.#connect();
 	}
 
 	stop(): void {
 		this.#running = false;
+		this.#close();
+	}
+
+	/** Off: unsubscribe and stay closed (no retries). On: subscribe now, with a fresh backoff. */
+	setWanted(wanted: boolean): void {
+		if (wanted === this.#wanted) return;
+		this.#wanted = wanted;
+		if (!wanted) return this.#close();
+		this.#retryMs = RECONNECT_MIN_MS;
+		this.#connect();
+	}
+
+	#close(): void {
 		this.#generation++;
 		clearTimeout(this.#timer);
 		this.#timer = undefined;
-		const ws = this.#ws;
-		this.#ws = undefined;
-		closeQuietly(ws);
+		this.#unsubscribe();
 		this.#disconnected();
 	}
 
-	/** Reconnect now (e.g. after the T3 location changed): drops the socket, cancels any pending retry. */
+	/** Subscribe again now (e.g. after the T3 location changed or a sign-out): cancels any pending retry. */
 	restart(): void {
-		if (!this.#running) return;
-		const ws = this.#ws;
-		this.#ws = undefined;
-		closeQuietly(ws);
+		if (!this.#running || !this.#wanted) return;
+		this.#unsubscribe();
 		this.#disconnected();
 		this.#retryMs = RECONNECT_MIN_MS;
-		void this.#connect();
+		this.#connect();
 	}
 
 	/** T3 is reachable again: if the stream is down and waiting to retry, retry now with a fresh backoff. */
 	kick(): void {
-		if (!this.#running || this.#connected || this.#ws || this.#opening) return;
+		if (!this.#running || !this.#wanted || this.#connected || this.#stream) return;
 		this.#retryMs = RECONNECT_MIN_MS;
-		void this.#connect();
+		this.#connect();
 	}
 
 	extras(threadId: string): ShellExtras | undefined {
@@ -260,80 +276,57 @@ export class ShellStream extends EventEmitter<{ change: []; log: [string] }> imp
 		return this.#connected ? this.#state.pendingByRoot() : new Map();
 	}
 
-	async #connect(): Promise<void> {
-		if (!this.#running) return;
+	#unsubscribe(): void {
+		clearTimeout(this.#firstChunk);
+		const stream = this.#stream;
+		this.#stream = undefined;
+		stream?.cancel();
+	}
+
+	#connect(): void {
+		if (!this.#running || !this.#wanted) return;
 		const generation = ++this.#generation;
 		clearTimeout(this.#timer);
 		this.#timer = undefined;
-		let ws: WebSocket;
-		this.#opening = true;
-		try {
-			ws = await this.#rpc.open();
-		} catch (error) {
-			if (generation !== this.#generation) return;
-			this.emit("log", `shell stream: ${(error as Error).message}`);
-			this.#scheduleReconnect();
-			return;
-		} finally {
-			if (generation === this.#generation) this.#opening = false;
-		}
-		if (generation !== this.#generation || !this.#running) {
-			closeQuietly(ws);
-			return;
-		}
-		this.#ws = ws;
 		let fresh = true;
-		const firstChunk = setTimeout(() => {
-			if (this.#ws !== ws) return;
+		clearTimeout(this.#firstChunk);
+		const firstChunk = (this.#firstChunk = setTimeout(() => {
+			if (generation !== this.#generation) return;
 			this.emit("log", "shell stream: no snapshot after 20 s, reconnecting");
-			closeQuietly(ws);
-		}, FIRST_CHUNK_TIMEOUT_MS);
-		ws.onopen = () => {
-			try {
-				ws.send(request("1", "orchestration.subscribeShell", { omitIdleSubagents: true }));
-			} catch (error) {
-				this.emit("log", `shell stream: subscribe failed: ${(error as Error).message}`);
-				closeQuietly(ws);
-			}
-		};
-		ws.onmessage = (event) => {
-			if (this.#ws !== ws) return;
-			try {
-				const frame = handleFrame(ws, event.data);
-				if (!frame) return;
-				if (frame._tag === "Chunk" && frame.requestId === "1") {
-					if (fresh) {
-						// New connection: its snapshot replaces whatever we had.
-						this.#state.clear();
-						fresh = false;
-						clearTimeout(firstChunk);
-					}
-					for (const item of Array.isArray(frame.values) ? frame.values : []) {
-						try {
-							this.#state.apply(item);
-						} catch (error) {
-							this.emit("log", `shell stream: skipped a bad item: ${(error as Error).message}`);
-						}
-					}
-					this.#connected = true;
-					this.#retryMs = RECONNECT_MIN_MS;
-					this.emit("change");
-				} else if (frame._tag === "Exit" && frame.requestId === "1") {
-					this.emit("log", `shell stream ended: ${JSON.stringify(frame.exit ?? null).slice(0, 200)}`);
-					closeQuietly(ws);
-				}
-			} catch (error) {
-				this.emit("log", `shell stream: bad frame ignored: ${(error as Error).message}`);
-			}
-		};
-		ws.onerror = () => undefined; // onclose follows
-		ws.onclose = () => {
-			clearTimeout(firstChunk);
-			if (this.#ws !== ws) return; // replaced by restart() or stop()
-			this.#ws = undefined;
+			this.#unsubscribe();
 			this.#disconnected();
 			this.#scheduleReconnect();
-		};
+		}, FIRST_CHUNK_TIMEOUT_MS));
+		this.#stream = this.#rpc.stream("orchestration.subscribeShell", { omitIdleSubagents: true }, {
+			onChunk: (values) => {
+				if (generation !== this.#generation) return;
+				if (fresh) {
+					// New subscription: its snapshot replaces whatever we had.
+					this.#state.clear();
+					fresh = false;
+					clearTimeout(firstChunk);
+				}
+				for (const item of values) {
+					try {
+						this.#state.apply(item);
+					} catch (error) {
+						this.emit("log", `shell stream: skipped a bad item: ${(error as Error).message}`);
+					}
+				}
+				this.#connected = true;
+				this.#retryMs = RECONNECT_MIN_MS;
+				this.emit("change");
+			},
+			onEnd: (end) => {
+				clearTimeout(firstChunk);
+				if (generation !== this.#generation) return; // replaced by restart() or stop()
+				this.#stream = undefined;
+				if (end.kind === "exit") this.emit("log", `shell stream ended: ${JSON.stringify(end.exit ?? null).slice(0, 200)}`);
+				else if (end.kind === "unavailable") this.emit("log", `shell stream: ${end.error.message}`);
+				this.#disconnected();
+				this.#scheduleReconnect();
+			},
+		});
 	}
 
 	#disconnected(): void {
@@ -344,9 +337,9 @@ export class ShellStream extends EventEmitter<{ change: []; log: [string] }> imp
 	}
 
 	#scheduleReconnect(): void {
-		if (!this.#running) return;
+		if (!this.#running || !this.#wanted) return;
 		clearTimeout(this.#timer);
-		this.#timer = setTimeout(() => void this.#connect(), this.#retryMs);
+		this.#timer = setTimeout(() => this.#connect(), this.#retryMs);
 		this.#retryMs = Math.min(RECONNECT_MAX_MS, this.#retryMs * 2);
 	}
 }

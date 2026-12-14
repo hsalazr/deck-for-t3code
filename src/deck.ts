@@ -75,6 +75,17 @@ export type KeySettings = {
 
 export type KeyKind = "thread" | "overview" | "usage" | "machine" | "updates" | "scheduled" | "back" | "action" | "dictate";
 
+/**
+ * Keys that show or act on T3's threads, so the thread monitor and its live stream run
+ * only while one is on a deck: Thread, Overview and Back keys, the Thread Actions page,
+ * Scheduled keys (T3's connection state, and the task's thread on a tap), and Dictate
+ * keys set to open the most urgent thread. Usage, Machine and Updates keys don't.
+ */
+export function showsThreads(kind: KeyKind, settings: KeySettings): boolean {
+	if (kind === "dictate") return settings.dictateThread === "urgent";
+	return kind === "thread" || kind === "overview" || kind === "back" || kind === "action" || kind === "scheduled";
+}
+
 const machineStat = (s: KeySettings): MachineStat => machineStatOf(s.stat);
 /** Machine and Updates keys: the big, glanceable look, or the detailed one (default). */
 const keyStyle = (s: KeySettings): KeyStyle => (s.style === "glance" ? "glance" : "detailed");
@@ -210,7 +221,13 @@ export class Deck {
 		this.#updates = updates;
 		this.#scheduled = scheduled;
 		this.#host = host;
-		monitor.on("change", () => this.#relayout());
+		monitor.on("change", () => {
+			// Usage readings go stale the moment the thread monitor loses T3, and refresh when it's back.
+			// "connecting" (every start) says nothing yet either way.
+			const { kind } = monitor.snapshot.connection;
+			if (kind !== "connecting") usage.setOnline(kind === "ok");
+			this.#relayout();
+		});
 		usage.on("change", () => this.#render((e) => e.kind === "usage"));
 		machine.on("change", () => this.#render((e) => e.kind === "machine"));
 		updates?.on("change", () => this.#render((e) => e.kind === "updates"));
@@ -256,6 +273,7 @@ export class Deck {
 
 	add(kind: KeyKind, action: KeyAction<KeySettings>, settings: KeySettings = {}): void {
 		this.#keys.set(action.id, { id: action.id, kind, action, settings, imageSeq: 0 });
+		this.#syncThreads();
 		this.#syncUsage();
 		this.#syncMachine();
 		this.#relayout();
@@ -267,6 +285,7 @@ export class Deck {
 		// A Dictate key that goes away mid-press still lets go of the shortcut.
 		entry?.presses?.up();
 		this.#keys.delete(id);
+		this.#syncThreads();
 		this.#syncUsage();
 		this.#syncMachine();
 		this.#relayout();
@@ -277,6 +296,7 @@ export class Deck {
 		if (!entry) return;
 		entry.settings = settings;
 		if (entry.kind === "machine") this.#syncMachine();
+		if (entry.kind === "dictate") this.#syncThreads();
 		this.#render((e) => e === entry);
 	}
 
@@ -311,6 +331,11 @@ export class Deck {
 	/** Tasks T3 reports, for the Scheduled key picker. Titles and schedules only: prompts are never read. */
 	scheduledTasks(): { id: string; title: string; schedule: string; enabled: boolean }[] {
 		return this.#scheduled?.snapshot.tasks.map((t) => ({ id: t.id, title: t.title, schedule: scheduleText(t.schedule), enabled: t.enabled })) ?? [];
+	}
+
+	/** The thread monitor polls (and its stream stays open) only while some key shows threads. */
+	#syncThreads(): void {
+		this.#monitor.setWanted([...this.#keys.values()].some((k) => showsThreads(k.kind, k.settings)));
 	}
 
 	#syncUsage(): void {
@@ -783,7 +808,7 @@ export class Deck {
 		const snapshot = this.#monitor.snapshot;
 		// Stale state must not keep flashing or spinning while T3 is unreachable.
 		const animation: AnimationMode = this.#online ? this.#animation : "off";
-		const attention = snapshot.visible.some((c) => c.state === "input" || c.state === "failed");
+		const attention = snapshot.visible.some((c) => !c.linkLost && (c.state === "input" || c.state === "failed"));
 		for (const entry of this.#keys.values()) {
 			if (only && !only(entry, now)) continue;
 			const { markup, next } = this.#frame(entry, snapshot, animation, attention, now);
@@ -808,7 +833,8 @@ export class Deck {
 						pace: metric ? pace(metric.window, now) : undefined,
 						empty: metric ? undefined : emptyState(usage.providers, usage.hubs ?? [], entry.settings.metric),
 						now,
-						ok: usage.ok,
+						// A hub account this refresh couldn't read is old even when the providers refreshed.
+						ok: usage.ok && !metric?.stale,
 						loading: usage.fetchedAt === 0 && usage.ok === false && usage.detail === "Loading…",
 						style: entry.settings.style === "ring" ? "ring" : "bar",
 						providerColor: entry.settings.providerColor === true,
@@ -994,8 +1020,9 @@ function earliest(...times: (number | undefined)[]): number | undefined {
 function countStates(snapshot: Snapshot) {
 	const counts = { input: 0, failed: 0, done: 0, working: 0, background: 0, idle: 0 };
 	for (const card of snapshot.visible) {
-		counts[card.state === "paused" ? "idle" : card.state]++;
-		if (isBackgroundOnly(card)) counts.background++;
+		// A thread on a machine that stopped answering is no news: its state may be stale, so it counts as idle.
+		counts[card.state === "paused" || card.linkLost ? "idle" : card.state]++;
+		if (!card.linkLost && isBackgroundOnly(card)) counts.background++;
 	}
 	return counts;
 }

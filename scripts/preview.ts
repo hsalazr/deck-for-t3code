@@ -5,7 +5,8 @@
 import { writeFileSync } from "node:fs";
 import type { GoalSummary, PullRequestStatus, ThreadCard } from "../src/model.ts";
 import { renderActionKey, renderBackKey, renderOverview, renderScheduledKey, renderThreadKey, renderUsageKey, type ActionKeyInput, type ScheduledKeyInput } from "../src/render.ts";
-import { renderDictateKey } from "../src/render.ts";
+import { renderDictateKey, renderMachineKey } from "../src/render.ts";
+import type { MachineSnapshot } from "../src/machine.ts";
 import type { ScheduledTask } from "../src/scheduled.ts";
 import { pace, type UsageWindow } from "../src/usage.ts";
 import type { Connection } from "../src/t3/monitor.ts";
@@ -106,6 +107,26 @@ const sections: [string, [string, string][]][] = [
 		["back +7", renderBackKey(false, 7)],
 		["back +12, needs you", renderBackKey(true, 12)],
 	]],
+	["Glance · status label, animation off", [
+		["needs you", thread(card("input", "Upgrade to Node 24"), "acme-docs", 0, { style: "glance", showLabel: true, animation: "off" })],
+		["failed", thread(card("failed", "Upgrade to Node 24"), "acme-docs", 0, { style: "glance", showLabel: true, animation: "off" })],
+		["done", thread(card("done", "Upgrade to Node 24"), "acme-docs", 0, { style: "glance", showLabel: true, animation: "off" })],
+		["working", thread(card("working", "Upgrade to Node 24"), "acme-docs", 0, { style: "glance", showLabel: true, animation: "off" })],
+		["background only", thread(card("working", "Upgrade to Node 24", { ownStatus: "completed", background: 1 }), "acme-docs", 0, { style: "glance", showLabel: true, animation: "off" })],
+		["long title", thread(card("failed", "Deploy staging stack for the quarterly release review"), "acme-docs", 0, { style: "glance", showLabel: true, animation: "off" })],
+		["failed, label off", thread(card("failed", "Upgrade to Node 24"), "acme-docs", 0, { style: "glance", showLabel: false, animation: "off" })],
+	]],
+	["Machine · pressure shapes", [
+		...(["ok", "busy", "high"] as const).flatMap((level) => {
+			const pressure = { ok: 1, busy: 2, high: 4 }[level] as 1 | 2 | 4;
+			const sample: MachineSnapshot = { at: 0, load: [1, 1, 1], cpu: undefined, memory: { freePercent: 24, pressure, totalBytes: 32 * 2 ** 30, swapUsedBytes: 0 }, disks: new Map([["/", { totalBytes: 494e9, freeBytes: 62e9 }]]) };
+			return [
+				[`memory glance · ${level}`, renderMachineKey({ stat: "memory", sample, path: "/", style: "glance" })],
+				[`summary glance · ${level}`, renderMachineKey({ stat: "summary", sample, path: "/", style: "glance" })],
+				[`summary detailed · ${level}`, renderMachineKey({ stat: "summary", sample, path: "/", style: "detailed" })],
+			] as [string, string][];
+		}),
+	]],
 	["Thread Actions", [
 		["header", act("header")],
 		["open", act("open")],
@@ -131,6 +152,20 @@ const sections: [string, [string, string][]][] = [
 		["compact", act("compact", { enabled: false })],
 		["message", act("message", { message: "continue", enabled: false })],
 		["open (still works)", act("open", { enabled: false })],
+	]],
+	["Linked machines", [
+		["remote · working", thread(card("working", "Add retry to checkout flow", { environmentId: "env-linux" }), "acme-api", 300)],
+		["remote · needs you", thread(card("input", "Approve the deploy", { environmentId: "env-linux" }), "acme-infra")],
+		["remote · done", thread(card("done", "Migrate docs to new wiki", { environmentId: "env-linux" }), "acme-web")],
+		["remote · long project", thread(card("idle", "Add retry to checkout flow", { environmentId: "env-linux" }), "acme-payments-service")],
+		["remote · background chip", thread(card("working", "Release hardening", { ownStatus: "completed", background: 1, waitingOn: "PR #42 CI", environmentId: "env-linux" }), "acme-docs", 0)],
+		["link lost · working", thread(card("working", "Add retry to checkout flow", { environmentId: "env-linux", linkLost: true }), "acme-api", 300)],
+		["link lost · needs you", thread(card("input", "Approve the deploy", { environmentId: "env-linux", linkLost: true }), "acme-infra", 600)],
+		["link lost · failed", thread(card("failed", "Fix flaky checkout test", { environmentId: "env-linux", linkLost: true }), "acme-api")],
+		["link lost · done", thread(card("done", "Migrate docs to new wiki", { environmentId: "env-linux", linkLost: true }), "acme-web")],
+		["link lost · background", thread(card("working", "Release hardening", { ownStatus: "completed", background: 2, waitingOn: "2 agents", environmentId: "env-linux", linkLost: true }), "acme-docs")],
+		["glance · remote", thread(card("working", "Add retry to checkout flow", { environmentId: "env-linux" }), "acme-api", 300, { style: "glance" })],
+		["glance · link lost", thread(card("input", "Approve the deploy", { environmentId: "env-linux", linkLost: true }), "acme-infra", 600, { style: "glance" })],
 	]],
 	["Pull request and goal marks", [
 		...(["failing", "conflict", "changes", "approval", "running", "review", "approved", "passing", "open", "draft"] as PullRequestStatus[]).map((status): [string, string] => [`PR ${status}`, thread(card("idle", "Add retry to checkout flow", { pullRequest: pr(status) }), "acme-api")]),
@@ -187,6 +222,15 @@ const sections: [string, [string, string][]][] = [
 		["ring · ahead", usage(week(62, 3.5), true, "ring")],
 		["ring · 5-hour", usage(week(30, 0.1, { label: "5-hour", windowDurationMins: 300 }), true, "ring")],
 		["ring · stale", usage(week(100, 1), false, "ring")],
+		["ring · stale 62%", usage(week(62, 3.5), false, "ring")],
+		["bar · CUR live (brand)", usage(week(48, 4, { label: "Weekly" }), true, "bar", "Cursor", { driver: "cursor", providerColor: true })],
+		["bar · CUR stale (brand)", usage(week(48, 4, { label: "Weekly" }), false, "bar", "Cursor", { driver: "cursor", providerColor: true })],
+		["bar · CC stale (brand)", usage(week(37, 5, { label: "Weekly" }), false, "bar", "Claude", { driver: "claudeAgent", providerColor: true })],
+		["ring · CUR live (brand)", usage(week(48, 4, { label: "Weekly" }), true, "ring", "Cursor", { driver: "cursor", providerColor: true })],
+		["ring · CUR stale (brand)", usage(week(48, 4, { label: "Weekly" }), false, "ring", "Cursor", { driver: "cursor", providerColor: true })],
+		["ring · AGY 5h stale (brand)", usage(week(81, 0.1, { label: "Gemini Models · 5-hour", windowDurationMins: 300 }), false, "ring", "Antigravity", { driver: "antigravity", providerColor: true })],
+		["bar · stale, tickets", tickets(week(40, 3), 2, 2, "bar", "Claude", false)],
+		["ring · stale, tickets", tickets(week(62, 3.5), 3, 1, "ring", "Claude", false)],
 		["loading", renderUsageKey({ metric: undefined, pace: undefined, ok: false, loading: true })],
 		["bar · 2 tickets, expire in 2d", tickets(week(70, 3.5, { label: "Weekly · Fable" }), 2, 2)],
 		["bar · 1 ticket, no expiry", tickets(week(12, 3.5), 1)],
@@ -231,6 +275,10 @@ sections.push(
 		["days away", sched(task({ nextRunAt: mins(60 * 24 * 6 + 18 * 60) }), glance)],
 		["due now", sched(task({ nextRunAt: now - 1000 }), glance)],
 		["hold to run now", sched(task(), { ...glance, cue: { kind: "run", progress: 0.4 } })],
+		["hold · short title", sched(task({ title: "Nightly dependency audit" }), { ...glance, cue: { kind: "run", progress: 0.1 } })],
+		["hold · one word", sched(task({ title: "Backup" }), { ...glance, cue: { kind: "run", progress: 0.6 } })],
+		["hold · long title", sched(task({ title: "Weekly dependency audit for every package in the whole monorepo, including vendored forks" }), { ...glance, cue: { kind: "run", progress: 0.8 } })],
+		["hold · unbroken title", sched(task({ title: "nightly-dependency-audit-for-acme-web-monorepo" }), { ...glance, cue: { kind: "run", progress: 0.5 } })],
 	]],
 	["Scheduled · no task", [
 		["no tasks at all", sched(undefined)],

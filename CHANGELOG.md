@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-13
+
+Keys that say when they are out of date: Usage keys say `STALE` the moment T3 Code is gone, and threads on a linked machine that stops answering stand still and say `Link lost`. States no longer rest on colour alone, the key settings are reorganised, and the plugin does less: one shared connection to T3 Code, nothing polled while no key shows threads, and a bundle about a fifth smaller.
+
+### Added
+
+- **Usage key: `STALE` when the reading may be out of date.** When T3 Code quits or you sign out, Usage keys say `STALE` at once over the last reading, dimmed, instead of showing it as current until the next refresh (up to 20 minutes away), and they refresh as soon as T3 Code is back. An account served through a hub says `STALE` too when its hub couldn't be read on the last refresh, and the plugin tries again after 30 seconds. A stale key drops the brand color, so it never passes for a live grey one.
+- **States you can tell apart without colour.** With **Status label** on, Glance thread keys show the Detailed look's mark in the corner: `!` needs you, `✕` failed, `✓` done, a turning arc while the agent works and a dashed ring while only background work is left. Machine keys mark every level with a shape as well as a colour (`●` normal, `▲` busy, `■` maxed out), and the Back key shows a small `!` beside its amber chevron when something needs you.
+- **Scheduled key: holding a Glance key shows which task you are about to run.** The countdown gives way to the task's title (up to three lines) and `Hold to run`, which matters when the key follows whichever task runs next.
+- **Threads on linked machines are marked, and freeze when the link drops.** In the Detailed look they wear a small monitor glyph before the project name. A machine that stops answering keeps its keys for 2 minutes, standing still (no spinner, no blinking, no highlight) with `Link lost` in the footer, and the Overview and Back keys don't count them as needing you or working.
+- **Key settings: `Check T3 home`.** A custom T3 home that isn't an absolute path now says so, and opens the Advanced connection settings where it is fixed, instead of saying T3 Code isn't installed.
+
+### Changed
+
+- **Key settings reorganised.** A **Connection** section at the top says what is wrong and what to do about it, and offers **Sign in again** when you are signed out or sign-in failed. Then **This key**, then **Permissions · All decks** with the two opt-in switches, renamed **Enable thread actions and scheduled runs** and **Enable Dictate on all decks** (your choices are kept), then **Thread display** and **Advanced connection settings**, folded.
+- **One connection to T3 Code.** The live stream, context sizes, usage, updates, scheduled tasks and the Dictate key's shortcut lookup share one read-only connection, as T3 Code's own UI does, closed 5 seconds after nothing needs it. They used to open one each, about five new connections a minute. Thread actions still open their own with the actions token.
+- **Nothing polled while no key shows threads.** On a profile with only Usage, Machine or Updates keys, 10 seconds after the last key that shows threads went, the plugin stops reading threads and closes the live stream; it only checks every 5 seconds that T3 Code is running, which sends nothing to T3 Code. A key that shows threads brings everything back at once, and runs that finished meanwhile light up as usual. The Connection section says *T3 Code is running* meanwhile.
+- **A smaller plugin.** The Stream Deck connection uses the WebSocket built into Node 24 instead of the bundled `ws` package, which takes about 48 KB (20%) off `bin/plugin.js` and leaves `ws` out of the third-party notices.
+- The server address and the plugin's credentials are kept in memory and read again only when their files change, instead of on every request.
+
+### Fixed
+
+- The Usage key no longer flashes `T3 offline` while the plugin starts.
+- README and site: settings names, the Overview key's Glance layout and what Machine keys do without T3 Code now match the plugin.
+
 ## [1.3.1] - 2026-12-12
 
 Fixes from a review of 1.3.0: Stop only interrupts the run you pressed it for, a new Usage key says when T3 Code needs usage access, and long plan names no longer hide `5H` / `WK`. The plugin also redraws less and the test suite runs about 4 s faster.
@@ -158,7 +183,8 @@ First public release (manifest version 1.0.0.0). Repeated identical log lines fr
 - Credentials only go to a loopback origin; the T3 home must be an absolute path; the T3 CLI must be a regular file owned by you (or root) and not writable by others before it runs.
 - Log lines are redacted of anything that looks like a token. No telemetry.
 
-[Unreleased]: https://github.com/hsalazr/deck-for-t3code/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/hsalazr/deck-for-t3code/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/hsalazr/deck-for-t3code/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/hsalazr/deck-for-t3code/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/hsalazr/deck-for-t3code/compare/v1.2.4...v1.3.0
 [1.2.4]: https://github.com/hsalazr/deck-for-t3code/compare/v1.2.3...v1.2.4

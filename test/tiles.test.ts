@@ -30,6 +30,29 @@ test("background-only tile shows what it waits on instead of the project", () =>
 	assert.ok(render(card({})).includes(">acme-api<"));
 });
 
+test("a thread on a linked machine wears the linked-machine glyph beside the project name; this machine's doesn't", () => {
+	const svg = render(card({ environmentId: "env-linux" }));
+	assert.ok(svg.includes('id="linked-machine"') && svg.includes(">acme-api<"));
+	assert.ok(!render(card({})).includes("linked-machine"));
+	// With only a chip on the footer row the glyph still shows, and the chip leaves room for it.
+	assert.ok(render(card({ environmentId: "env-linux", ownStatus: "completed", background: 1, waitingOn: "PR #42 CI" })).includes('id="linked-machine"'));
+});
+
+test("a thread on a machine that stopped answering doesn't blink or spin, and says so in the footer", () => {
+	for (const state of ["input", "failed", "working"] as const) {
+		const live = card({ state, environmentId: "env-linux", subagentsWorking: 1 });
+		const lost = card({ state, environmentId: "env-linux", subagentsWorking: 1, linkLost: true });
+		assert.notEqual(render(live, 0), render(live, 700), `${state} animates while the link is up`);
+		assert.equal(render(lost, 0), render(lost, 700), `${state} stands still once the link is lost`);
+		assert.equal(nextThreadFrame(lost, "smooth", 0), undefined);
+		assert.equal(nextThreadFrame(lost, "smooth", 0, "glance"), undefined);
+		assert.equal(renderThreadKey({ card: lost, projectName: "acme-api", connection: ok, animation: "smooth", now: 0, style: "glance" }), renderThreadKey({ card: lost, projectName: "acme-api", connection: ok, animation: "smooth", now: 700, style: "glance" }));
+	}
+	const svg = render(card({ environmentId: "env-linux", linkLost: true, context: { used: 41, max: 100 }, subagentsWorking: 3 }));
+	assert.ok(svg.includes(">Link lost<") && svg.includes('fill="#9AA1AD"'));
+	assert.ok(!svg.includes(">acme-api<") && !svg.includes(">41%<"), "the footer is replaced");
+});
+
 test("context bar: grey, amber from 70%, red from 85%", () => {
 	assert.ok(render(card({ context: { used: 30, max: 100 } })).includes('height="4" rx="2" fill="#C9CED6"/>'));
 	assert.ok(render(card({ context: { used: 76, max: 100 } })).includes('width="91.2" height="4" rx="2" fill="#F5A524"'));
@@ -203,6 +226,7 @@ test("offline wording names the fix", () => {
 	const key = (reason?: string, kind: "offline" | "error" = "offline") =>
 		renderThreadKey({ card: undefined, projectName: "", connection: { kind, detail: "", reason: reason as never }, animation: "off", now: 0 });
 	assert.ok(key("not-installed").includes(">Install T3<"));
+	assert.ok(key("bad-home").includes("Check T3"));
 	assert.ok(key("not-running").includes(">Open T3 Code<"));
 	assert.ok(key("cli-missing").includes(">T3 CLI<"));
 	assert.ok(key("sign-in-failed", "error").includes(">Sign-in failed<"));
@@ -254,6 +278,34 @@ test("glance thread keys: only the title, big; colour and motion carry the state
 	const paused = at({ state: "paused", title: "Write the plan", pausedUntil: 2 * 3600_000 + 10 * 60_000 });
 	assert.ok(paused.includes("stroke-dasharray") && !paused.includes("2h 10m"), "paused: dashed and dim, no countdown");
 	for (const svg of [input, working, waiting, long, word, paused]) assert.ok(sizes(svg).every((n) => n === 26), `titles at 26 px: ${sizes(svg)}`);
+});
+
+test("glance thread keys with the Status label on: failed, needs you, done and background work differ by more than colour", () => {
+	const at = (extra: Partial<ThreadCard>, showLabel = true) =>
+		renderThreadKey({ card: card(extra), projectName: "acme-api", connection: ok, animation: "off", now: 0, style: "glance", showLabel });
+	const failed = at({ state: "failed", ownStatus: "failed" });
+	const input = at({ state: "input", ownStatus: "waiting" });
+	const done = at({ state: "done", ownStatus: "completed" });
+	// Animation off turns both blinkers into steady tinted keys, so only a mark can tell them apart for a colour-blind user.
+	assert.ok(failed.includes('id="glyph-failed"') && !failed.includes('id="glyph-input"'), "failed carries the cross");
+	assert.ok(input.includes('id="glyph-input"') && !input.includes('id="glyph-failed"'), "needs you carries the exclamation mark");
+	assert.ok(done.includes('id="glyph-done"'), "done carries the check");
+	const work = at({ state: "working", ownStatus: "running" });
+	const background = at({ state: "working", ownStatus: "completed", background: 1 });
+	assert.ok(work.includes('id="mark-working"') && !work.includes('id="mark-background"'), "working: a turning arc");
+	assert.ok(background.includes('id="mark-background"') && background.includes("stroke-dasharray") && !background.includes('id="mark-working"'), "background only: a dashed ring, not the agent's arc");
+	// The mark stays inside the corner the title leaves free: the title gives up its fourth line.
+	const long = at({ state: "failed", title: "Deploy staging stack for the quarterly release review now please" });
+	assert.equal((long.match(/<text /g) ?? []).length, 3, "three title lines beside the corner mark");
+	assert.equal((at({ state: "failed", title: "Deploy staging stack for the quarterly release review now please" }, false).match(/<text /g) ?? []).length, 4, "Status label off: four lines, as before");
+	// Off by default: the Glance look stays title only.
+	for (const svg of [at({ state: "failed" }, false), at({ state: "working" }, false)]) assert.ok(!svg.includes('id="glyph-') && !svg.includes('id="mark-'), "no mark without the Status label");
+});
+
+test("the Back key marks needing attention with a '!', not only an amber arrow", () => {
+	assert.ok(renderBackKey(true).includes('id="glyph-input"'), "attention: the same '!' disc as a needs-you thread");
+	assert.ok(renderBackKey(true, 12).includes('id="glyph-input"'), "also with the overflow count");
+	assert.ok(!renderBackKey(false).includes("glyph-"), "nothing to flag: the plain arrow");
 });
 
 test("glance thread keys schedule the orbit's steps, and paused ones don't tick", () => {

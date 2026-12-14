@@ -118,7 +118,7 @@ function spins(card: ThreadCard): boolean {
  * is static. The deck re-renders only those keys, at exactly those times.
  */
 export function nextThreadFrame(card: ThreadCard | undefined, animation: AnimationMode, now: number, style: KeyStyle = "detailed"): number | undefined {
-	if (!card) return undefined;
+	if (!card || card.linkLost) return undefined;
 	let next: number | undefined;
 	const at = (t: number): void => {
 		if (next === undefined || t < next) next = t;
@@ -141,6 +141,8 @@ export function connectionText(connection: Connection): string {
 	switch (connection.reason) {
 		case "not-installed":
 			return "Install T3 Code";
+		case "bad-home":
+			return "Check T3 home";
 		case "not-running":
 			return "Open T3 Code";
 		case "cli-missing":
@@ -156,7 +158,8 @@ export function connectionText(connection: Connection): string {
 }
 
 export function renderThreadKey(input: ThreadKeyInput): string {
-	const { card, connection, animation, now } = input;
+	const { card, connection, now } = input;
+	let { animation } = input;
 	// Never show possibly stale thread state while T3 is unreachable.
 	if (connection.kind !== "ok") return input.primary === false ? renderEmpty() : renderMessage(connectionText(connection), SOFT);
 	if (!card) return renderEmpty();
@@ -166,9 +169,12 @@ export function renderThreadKey(input: ThreadKeyInput): string {
 	const state = card.state;
 	const { accent, label } = PALETTE[state];
 	// DONE is a steady solid tile; only NEEDS YOU and FAILED blink.
-	const lit = state === "done" || (animation !== "off" && flashLit(state, now));
-	const steady = animation === "off" && FLASH[state] !== undefined;
-	if (input.style === "glance") return overlay(renderThreadGlance(card, lit, steady, animation, now), cue);
+	// A linked machine that stopped answering: the tile freezes (no spinner step, no blink) until it answers again.
+	const lost = !!card.linkLost;
+	const lit = state === "done" || (!lost && animation !== "off" && flashLit(state, now));
+	const steady = (lost || animation === "off") && FLASH[state] !== undefined;
+	if (lost) animation = "off";
+	if (input.style === "glance") return overlay(renderThreadGlance(card, lit, steady, animation, now, input.showLabel), cue);
 
 	const bg = lit ? accent : steady ? mix(accent, BG, 0.72) : BG;
 	const fg = lit ? INK : WHITE;
@@ -223,20 +229,30 @@ export function renderThreadKey(input: ThreadKeyInput): string {
 	// sit between the two, and give way (see `placeMarks`) before the project name does.
 	const agents = card.subagentsWorking + card.background;
 	const marks = footerMarks(card, lit, accent);
-	if (backgroundOnly && card.waitingOn) {
+	const remote = !!card.environmentId;
+	if (card.linkLost) {
+		// The machine stopped answering: no chip, badge or percentage, which could be stale.
+		parts.push(linkedMachineGlyph(12, lit ? INK : SOFT), text(12 + LINKED_W + 6, 130, "Link lost", { size: 14, weight: 650, fill: lit ? INK : SOFT }));
+	} else if (backgroundOnly && card.waitingOn) {
 		// A watch on a pull request already says so in the chip: no second mark for the same one.
 		const watched = /^PR #(\d+) CI$/.exec(card.waitingOn)?.[1];
 		const chipMarks = watched !== undefined && card.pullRequest?.number === Number(watched) ? marks.filter((m) => m.kind !== "pr") : marks;
 		const chipWidth = Math.min(124, 36 + pxWidth(fit(card.waitingOn, 124 - 36, 14), 14));
 		const placed = placeMarks(chipMarks, 134, 10, chipWidth, CHIP_KEEP);
-		parts.push(waitingChip(card.waitingOn, lit, placed ? placed.left - MARK_SEP - 10 : 124));
+		// No project name on this row: a linked machine's glyph takes the right end of it.
+		const chipRoom = placed ? placed.left - MARK_SEP - 10 : 124;
+		parts.push(waitingChip(card.waitingOn, lit, remote ? Math.min(chipRoom, 124 - LINKED_W - MARK_SEP) : chipRoom));
 		if (placed) parts.push(placed.markup);
+		if (remote) parts.push(linkedMachineGlyph(134 - LINKED_W, lit ? INK : DIM));
 	} else {
 		const badgeWidth = agents > 0 ? 18 + String(agents).length * 9 + 8 : 0;
 		const percent = agents === 0 && card.context !== undefined ? `${contextPercent(card.context)}%` : "";
 		const right = agents > 0 ? SIZE - 10 - badgeWidth - 6 : percent ? 132 - pxWidth(percent, 14) - 6 : 128;
-		const placed = placeMarks(marks, agents > 0 || percent ? right : 132, 12, input.projectName ? pxWidth(sanitize(input.projectName), 14) : 0, NAME_KEEP);
-		parts.push(text(12, 130, fit(input.projectName, (placed ? placed.left - MARK_SEP : right) - 12, 14), { size: 14, weight: 550, fill: dim }));
+		// A thread on a linked machine wears a small monitor before the project name.
+		const nameX = remote ? 12 + LINKED_W + 5 : 12;
+		const placed = placeMarks(marks, agents > 0 || percent ? right : 132, nameX, input.projectName ? pxWidth(sanitize(input.projectName), 14) : 0, NAME_KEEP);
+		if (remote) parts.push(linkedMachineGlyph(12, dim));
+		parts.push(text(nameX, 130, fit(input.projectName, (placed ? placed.left - MARK_SEP : right) - nameX, 14), { size: 14, weight: 550, fill: dim }));
 		if (placed) parts.push(placed.markup);
 		if (agents > 0) parts.push(agentBadge(SIZE - 10 - badgeWidth, 114, badgeWidth, agents, lit ? INK : backgroundOnly ? BACKGROUND_ORBIT : accent, lit ? accent : BG));
 		else if (percent) parts.push(text(132, 130, percent, { size: 14, weight: 750, fill: lit ? INK : contextColor(card.context!), anchor: "end" }));
@@ -245,6 +261,17 @@ export function renderThreadKey(input: ThreadKeyInput): string {
 	parts.push(cue);
 
 	return svg(parts.join(""));
+}
+
+/** Width of the linked-machine glyph. */
+const LINKED_W = 16;
+
+/** A little monitor on a stand, drawn here: marks a thread that lives on a linked machine. */
+function linkedMachineGlyph(x: number, color: string): string {
+	return (
+		`<g id="linked-machine"><rect x="${x + 1}" y="118" width="${LINKED_W - 2}" height="10" rx="2" fill="none" stroke="${color}" stroke-width="2.2"/>` +
+		`<path d="M${x + 5} 132H${x + LINKED_W - 5}" stroke="${color}" stroke-width="2.2" stroke-linecap="round"/></g>`
+	);
 }
 
 /** States that need a glyph so they don't rely on colour alone. Working spins; paused says so in words. */
@@ -636,8 +663,9 @@ const blinkRing = (accent: string): string => `<rect x="3" y="3" width="138" hei
  */
 const GLANCE_TITLE = { size: 26, lineHeight: 31, room: 116, lines: 4 };
 
-function glanceTitle(title: string, fill: string): string {
-	const { size, lineHeight, room, lines: max } = GLANCE_TITLE;
+function glanceTitle(title: string, fill: string, maxLines: number = GLANCE_TITLE.lines): string {
+	const { size, lineHeight, room } = GLANCE_TITLE;
+	const max = maxLines;
 	const units = room / (size * EM);
 	const words = sanitize(title)
 		.split(/\s+/)
@@ -677,7 +705,7 @@ function orbit(color: string, now: number): string {
  * green (done), a blue stroke orbiting the border (working), a white one
  * (only background work left). No icons, numbers, project or context bar.
  */
-function renderThreadGlance(card: ThreadCard, lit: boolean, steady: boolean, animation: AnimationMode, now: number): string {
+function renderThreadGlance(card: ThreadCard, lit: boolean, steady: boolean, animation: AnimationMode, now: number, showLabel?: boolean): string {
 	const state = card.state;
 	const { accent } = PALETTE[state];
 	const bg = lit ? accent : steady ? mix(accent, BG, 0.72) : BG;
@@ -686,8 +714,25 @@ function renderThreadGlance(card: ThreadCard, lit: boolean, steady: boolean, ani
 		const color = lit ? INK : state !== "working" ? accent : isBackgroundOnly(card) ? BACKGROUND_ORBIT : PALETTE.working.accent;
 		parts.push(orbit(color, animation === "off" ? 0 : now));
 	} else if ((state === "input" || state === "failed") && !lit) parts.push(blinkRing(accent));
-	parts.push(glanceTitle(card.title, lit ? INK : state === "idle" ? SOFT : WHITE));
+	// Status label: the Detailed look's glyphs in the top-right corner, so the state doesn't rest on colour alone.
+	// The corner costs the title its fourth line.
+	if (showLabel) parts.push(glanceCornerMark(card, lit, animation === "off" ? 0 : now));
+	parts.push(glanceTitle(card.title, lit ? INK : state === "idle" ? SOFT : WHITE, showLabel ? GLANCE_TITLE.lines - 1 : undefined));
 	return svg(parts.join(""));
+}
+
+/**
+ * The Glance corner mark (about 23 px across, where the Detailed look's spinner sits): "!" / "✕" / "✓" as in the
+ * Detailed look; for work still running a quarter-arc ring (the agent), or a dashed ring when only background work is left.
+ */
+function glanceCornerMark(card: ThreadCard, lit: boolean, now: number): string {
+	const { state } = card;
+	if (hasGlyph(state)) return stateGlyph(state, SPIN.cx, SPIN.cy, 11.5, lit, PALETTE[state].accent);
+	if (!spins(card)) return "";
+	if (isBackgroundOnly(card)) {
+		return `<circle id="mark-background" cx="${SPIN.cx}" cy="${SPIN.cy}" r="${SPIN.r}" fill="none" stroke="${BACKGROUND_ORBIT}" stroke-width="3" stroke-dasharray="4.5 4.5"/>`;
+	}
+	return `<g id="mark-working">${spinner(PALETTE.working.accent, now)}</g>`;
 }
 
 /** Paused by a usage limit, glance style: the dashed border and the title, dimmed. */
@@ -1094,6 +1139,23 @@ function ticketBadge(count: number, nextExpiresAt: string | undefined, now: numb
 const PACE_COLOR = { ahead: "#F5A524", over: "#FF242F", on: "#297EFF", under: "#00E069", unknown: DIM };
 const STALE = QUIET;
 const STALE_FILL = DIM;
+/**
+ * A stale Usage key's meter: the old fill in QUIET on a darker track, dimmer than
+ * every live fill (Cursor's grey brand color included). The `STALE` chip says it in words.
+ */
+const USAGE_STALE_FILL = QUIET;
+const USAGE_STALE_TRACK = "#2C313A";
+
+/** `STALE` in an outlined pill, `top` its top edge; centred on `x`, or starting there. Stale never rests on colour alone. */
+function staleChip(x: number, top: number, anchor: "start" | "middle"): string {
+	const h = 19;
+	const w = Math.round(pxWidth("STALE", 14) + 12);
+	const left = anchor === "middle" ? Math.round(x - w / 2) : x;
+	return (
+		`<rect x="${left + 0.75}" y="${top + 0.75}" width="${w - 1.5}" height="${h - 1.5}" rx="${(h - 1.5) / 2}" fill="none" stroke="${SOFT}" stroke-width="1.5"/>` +
+		text(left + w / 2, top + 14.5, "STALE", { size: 14, weight: 800, fill: WHITE, anchor: "middle", spacing: 0.5 })
+	);
+}
 
 const titleUnits = (maxPx: number): number => maxPx / (14 * EM + 0.3 * 0.8);
 const fitsTitle = (s: string, maxPx: number): boolean => textWidth(s) <= titleUnits(maxPx);
@@ -1169,6 +1231,7 @@ export function usageTitle(metric: UsageMetric, maxPx = 120): string {
 /**
  * Usage tile: label, big used %, a bar with a tick at even pace (the share of
  * the window elapsed), how far ahead or under pace you are, and time to reset.
+ * Stale (`ok` false): a `STALE` chip where the pace was, the old % and bar dimmed.
  */
 export function renderUsageKey(input: UsageKeyInput): string {
 	const { metric, pace } = input;
@@ -1197,20 +1260,21 @@ export function renderUsageKey(input: UsageKeyInput): string {
 	const x0 = 12;
 	const width = 120;
 	const y = 80;
-	parts.push(`<rect x="${x0}" y="${y}" width="${width}" height="10" rx="5" fill="${TRACK}"/>`);
+	parts.push(`<rect x="${x0}" y="${y}" width="${width}" height="10" rx="5" fill="${stale ? USAGE_STALE_TRACK : TRACK}"/>`);
 	const fillWidth = Math.max(used > 0 ? 4 : 0, (width * Math.min(100, pace.used)) / 100);
-	if (fillWidth > 0) parts.push(`<rect x="${x0}" y="${y}" width="${fillWidth.toFixed(1)}" height="10" rx="5" fill="${stale ? STALE_FILL : fill}"/>`);
+	if (fillWidth > 0) parts.push(`<rect x="${x0}" y="${y}" width="${fillWidth.toFixed(1)}" height="10" rx="5" fill="${stale ? USAGE_STALE_FILL : fill}"/>`);
 	if (pace.elapsed !== null) {
 		// Whole pixels: a fractional position changes every few seconds and would re-send an identical-looking key.
 		const mx = Math.round(x0 + (width * pace.elapsed) / 100);
-		parts.push(`<rect x="${mx - 1.5}" y="${y - 5}" width="3" height="20" rx="1.5" fill="${WHITE}"/>`);
+		parts.push(`<rect x="${mx - 1.5}" y="${y - 5}" width="3" height="20" rx="1.5" fill="${stale ? SOFT : WHITE}"/>`);
 	}
 
-	// Pace line. Stale numbers can't say much about pace, so it says "stale" instead.
+	// Pace line. Stale numbers can't say much about pace, so a STALE chip stands there instead.
 	let paceText: string;
 	let paceColor: string;
 	if (stale) {
-		paceText = "stale";
+		parts.push(staleChip(12, 98, "start"));
+		paceText = "";
 		paceColor = SOFT;
 	} else if (pace.delta === null) {
 		paceText = "pace unknown";
@@ -1228,7 +1292,7 @@ export function renderUsageKey(input: UsageKeyInput): string {
 			paceColor = PACE_COLOR.on;
 		}
 	}
-	parts.push(text(12, 113, paceText, { size: 15, weight: 700, fill: paceColor }));
+	if (paceText) parts.push(text(12, 113, paceText, { size: 15, weight: 700, fill: paceColor }));
 	if (pace.resetsInMs !== null) parts.push(text(12, 133, fit(`resets in ${formatDuration(pace.resetsInMs)}`, 120, 14), { size: 14, weight: 550, fill: DIM }));
 	return svg(parts.join(""));
 }
@@ -1284,6 +1348,20 @@ export interface MachineKeyInput {
 /** Green headroom, amber tight, red act now: the same colours as usage pace. */
 const LEVEL_COLOR: Record<Level, string> = { ok: PACE_COLOR.under, busy: PACE_COLOR.ahead, high: PACE_COLOR.over };
 const levelInk = (level: Level): string => (level === "ok" ? WHITE : LEVEL_COLOR[level]);
+
+/** The detailed texts' shapes as drawn marks, so a level never rests on colour alone: ● normal, ▲ busy, ■ maxed out. */
+function levelShape(level: Level, cx: number, cy: number, size: number, fill: string, outline?: string): string {
+	const h = size / 2;
+	const edge = outline ? ` stroke="${outline}" stroke-width="1.5" stroke-linejoin="round"` : "";
+	const f = (n: number): string => n.toFixed(1);
+	const body =
+		level === "ok"
+			? `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(h)}" fill="${fill}"${edge}/>`
+			: level === "busy"
+				? `<path d="M${f(cx)} ${f(cy - h)}L${f(cx + h)} ${f(cy + h * 0.8)}L${f(cx - h)} ${f(cy + h * 0.8)}Z" fill="${fill}"${edge}/>`
+				: `<rect x="${f(cx - h)}" y="${f(cy - h)}" width="${f(size)}" height="${f(size)}" rx="1.5" fill="${fill}"${edge}/>`;
+	return `<g id="level-${level}">${body}</g>`;
+}
 const CPU_TEXT: Record<Level, string> = { ok: "● headroom", busy: "▲ busy", high: "■ maxed out" };
 /** Shorter, to fit after "P-cores". */
 const P_TEXT: Record<Level, string> = { ok: "● P-cores free", busy: "▲ P-cores busy", high: "■ P-cores maxed" };
@@ -1444,6 +1522,7 @@ function renderMachineSummary(s: MachineSnapshot, path: string): string {
 		const ink = r.level ? levelInk(r.level) : QUIET;
 		parts.push(text(12, y, fit(r.label, 64, 14, 0.3), { size: 14, weight: 800, fill: DIM, spacing: 0.3 }));
 		parts.push(text(132, y, r.value, { size: 18, weight: 800, fill: ink, anchor: "end" }));
+		if (r.level) parts.push(levelShape(r.level, 132 - pxWidth(r.value, 18) - 9, y - 5, 10, ink));
 		parts.push(r.bar(y + 9));
 	});
 	return svg(parts.join(""));
@@ -1471,13 +1550,15 @@ function partsRing(parts: BarPart[]): string {
 }
 
 /** Laid out like the Usage key's ring: the title on top, the number in the middle with a small "%". */
-function glanceTile(value: string, title: string, ink: string, ring: string): string {
+function glanceTile(value: string, title: string, level: Level, ring: string): string {
+	const ink = levelInk(level);
 	const digits = value.length;
 	const size = digits >= 3 ? 26 : 32;
 	return svg(
 		`<rect width="${SIZE}" height="${SIZE}" fill="${BG}"/>` +
 			text(72, 22, fit(title, 132, 14, 0.3), { size: 14, weight: 800, fill: DIM, anchor: "middle", spacing: 0.3 }) +
 			ring +
+			levelShape(level, RING.cx, RING.cy + 27, 12, ink) +
 			text(RING.cx - 4, RING.cy + size * 0.36, value, { size, weight: 800, fill: ink, anchor: "middle" }) +
 			text(RING.cx - 4 + digits * size * 0.29 + 2, RING.cy + size * 0.36, "%", { size: 15, weight: 700, fill: DIM }),
 	);
@@ -1490,13 +1571,13 @@ function renderMachineGlance(stat: MachineStat, s: MachineSnapshot, path: string
 			const main = mainCluster(s.cpu)!;
 			const level = cpuLevel(main.busy);
 			const parts = s.cpu.clusters.map((c) => ({ weight: c.cores, fill: c.busy / 100, color: LEVEL_COLOR[cpuLevel(c.busy)] }));
-			return glanceTile(String(Math.round(main.busy)), s.cpu.clusters.length > 1 ? "P-CORES" : "CPU", levelInk(level), partsRing(parts));
+			return glanceTile(String(Math.round(main.busy)), s.cpu.clusters.length > 1 ? "P-CORES" : "CPU", level, partsRing(parts));
 		}
 		case "memory": {
 			if (!s.memory) return renderMessage("Can't read memory", SOFT, heading);
 			const level = memoryLevel(s.memory);
 			const used = Math.round(100 - s.memory.freePercent);
-			return glanceTile(String(used), "MEMORY", levelInk(level), partsRing([{ weight: 1, fill: used / 100, color: LEVEL_COLOR[level] }]));
+			return glanceTile(String(used), "MEMORY", level, partsRing([{ weight: 1, fill: used / 100, color: LEVEL_COLOR[level] }]));
 		}
 		case "disk": {
 			const disk = s.disks.get(path);
@@ -1504,7 +1585,7 @@ function renderMachineGlance(stat: MachineStat, s: MachineSnapshot, path: string
 			if ("error" in disk) return renderMessage(disk.error, SOFT, heading);
 			const level = diskLevel(disk);
 			const used = Math.round(usedPercent(disk));
-			return glanceTile(String(used), diskTitle(path), levelInk(level), partsRing([{ weight: 1, fill: used / 100, color: LEVEL_COLOR[level] }]));
+			return glanceTile(String(used), diskTitle(path), level, partsRing([{ weight: 1, fill: used / 100, color: LEVEL_COLOR[level] }]));
 		}
 		default:
 			return renderSummaryGlance(s, path);
@@ -1531,6 +1612,7 @@ function renderSummaryGlance(s: MachineSnapshot, path: string): string {
 		if (c.value !== undefined && c.level) {
 			const h = Math.max(6, ((bottom - top) * Math.min(100, c.value)) / 100);
 			parts.push(`<rect x="${x}" y="${(bottom - h).toFixed(1)}" width="${width}" height="${h.toFixed(1)}" rx="6" fill="${LEVEL_COLOR[c.level]}"/>`);
+			parts.push(levelShape(c.level, mid, top + 13, 12, WHITE, BG));
 		}
 		const value = c.value === undefined ? "—" : String(Math.round(c.value));
 		parts.push(text(mid, 31, value, { size: value.length >= 3 ? 19 : 24, weight: 800, fill: c.level ? levelInk(c.level) : QUIET, anchor: "middle" }));
@@ -1566,6 +1648,7 @@ export function renderBackKey(attention: boolean, overflow = 0): string {
 	return svg(
 		`<rect width="${SIZE}" height="${SIZE}" fill="${BG}"/>` +
 			`<path d="M82 ${40 - lift} 50 ${72 - lift}l32 32" fill="none" stroke="${color}" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>` +
+			(attention ? stateGlyph("input", 112, 30, 12, false, color) : "") +
 			(overflow > 0 ? text(72, 128, `+${overflow} more`, { size: 16, weight: 750, fill: SOFT, anchor: "middle" }) : ""),
 	);
 }
@@ -1592,13 +1675,15 @@ const RING = { cx: 72, cy: 82, r: 45, width: 12, gapDeg: 5 };
  * Ring style: the window as a circle of segments (days or hours), filled
  * clockwise from the top with usage. The white tick marks even pace (how much
  * of the window has passed); the fill colour says ahead or under.
+ * Stale: the ring dimmed, a `STALE` chip in the middle and the old % under it, smaller; no tickets.
  */
 function renderUsageRing(metric: UsageMetric, p: Pace, stale: boolean, tickets?: number, brandColor?: string): string {
 	const segments = ringSegments(metric.window.windowDurationMins);
 	const gap = segments > 1 ? RING.gapDeg : 0;
 	const span = 360 / segments;
 	const usedDeg = (360 * Math.min(100, p.used)) / 100;
-	const fill = stale ? STALE_FILL : (brandColor ?? paceFill(p));
+	const fill = stale ? USAGE_STALE_FILL : (brandColor ?? paceFill(p));
+	const track = stale ? USAGE_STALE_TRACK : TRACK;
 
 	const parts: string[] = [`<rect width="${SIZE}" height="${SIZE}" fill="${BG}"/>`];
 	parts.push(text(72, 22, usageTitle(metric, 124), { size: 14, weight: 800, fill: DIM, anchor: "middle", spacing: 0.3 }));
@@ -1606,7 +1691,7 @@ function renderUsageRing(metric: UsageMetric, p: Pace, stale: boolean, tickets?:
 	for (let i = 0; i < segments; i++) {
 		const start = i * span + gap / 2;
 		const end = (i + 1) * span - gap / 2;
-		parts.push(arc(start, end, TRACK));
+		parts.push(arc(start, end, track));
 		const filledEnd = Math.min(end, usedDeg);
 		if (filledEnd > start) parts.push(arc(start, filledEnd, fill));
 	}
@@ -1614,18 +1699,23 @@ function renderUsageRing(metric: UsageMetric, p: Pace, stale: boolean, tickets?:
 		const deg = (360 * p.elapsed) / 100;
 		const inner = polar(deg, RING.r - RING.width / 2 - 3);
 		const outer = polar(deg, RING.r + RING.width / 2 + 3);
-		parts.push(`<line x1="${Math.round(inner.x)}" y1="${Math.round(inner.y)}" x2="${Math.round(outer.x)}" y2="${Math.round(outer.y)}" stroke="${WHITE}" stroke-width="3" stroke-linecap="round"/>`);
+		parts.push(`<line x1="${Math.round(inner.x)}" y1="${Math.round(inner.y)}" x2="${Math.round(outer.x)}" y2="${Math.round(outer.y)}" stroke="${stale ? SOFT : WHITE}" stroke-width="3" stroke-linecap="round"/>`);
 	}
 
 	const used = Math.round(p.used);
+	if (stale) {
+		parts.push(staleChip(RING.cx, RING.cy - 19, "middle"));
+		parts.push(text(RING.cx, RING.cy + 21, `${used}%`, { size: 18, weight: 800, fill: STALE, anchor: "middle" }));
+		return svg(parts.join(""));
+	}
 	const digits = String(used).length;
 	const size = digits >= 3 ? 26 : 32;
 	// With tickets the % lifts a little, and the ticket sits under it, inside the ring.
 	const lift = tickets ? 8 : 0;
-	parts.push(text(RING.cx - 4, RING.cy + size * 0.36 - lift, String(used), { size, weight: 800, fill: stale ? STALE : WHITE, anchor: "middle" }));
-	parts.push(text(RING.cx - 4 + digits * size * 0.29 + 2, RING.cy + size * 0.36 - lift, "%", { size: 15, weight: 700, fill: stale ? STALE : DIM }));
+	parts.push(text(RING.cx - 4, RING.cy + size * 0.36 - lift, String(used), { size, weight: 800, fill: WHITE, anchor: "middle" }));
+	parts.push(text(RING.cx - 4 + digits * size * 0.29 + 2, RING.cy + size * 0.36 - lift, "%", { size: 15, weight: 700, fill: DIM }));
 	if (tickets) {
-		const ink = stale ? STALE : WHITE;
+		const ink = WHITE;
 		const label = ticketCount(tickets);
 		const w = 20;
 		const left = RING.cx - (w + 3 + pxWidth(label, 15)) / 2;
@@ -1883,9 +1973,9 @@ const TASK_ICON = {
 };
 
 /** The hold cue over a finished key: a chip saying what holding does, and the progress when it can run. */
-function scheduledCue(cue: ScheduledCue | undefined): string {
+function scheduledCue(cue: ScheduledCue | undefined, glance = false): string {
 	if (!cue) return "";
-	const label = cue.kind === "run" ? "Hold to run now" : "Enable in settings";
+	const label = cue.kind === "run" ? (glance ? "Hold to run" : "Hold to run now") : "Enable in settings";
 	return (
 		`<g id="hold-cue"><rect x="5" y="106" width="134" height="30" rx="15" fill="${WHITE}"/>` +
 		text(72, 126, label, { size: 14, weight: 750, fill: INK, anchor: "middle" }) +
@@ -1969,6 +2059,20 @@ function renderTaskGlance(task: ScheduledTask, face: TaskFace, animation: Animat
 	);
 }
 
+/**
+ * The Glance key while held to run: the countdown gives way to the task's title (three lines at most),
+ * so a key on "Whichever runs next", or two tasks on the same schedule, say which task the hold will run.
+ */
+function renderTaskGlanceHold(task: ScheduledTask): string {
+	const unit = 17 * EM;
+	const lines = wrapWidths(task.title, [128 / unit, 128 / unit, 128 / unit]);
+	const top = lines.length === 1 ? 54 : lines.length === 2 ? 42 : 30;
+	return svg(
+		`<rect width="${SIZE}" height="${SIZE}" fill="${BG}"/>` +
+			lines.map((line, i) => text(72, top + i * 22, line, { size: 17, weight: 700, fill: WHITE, anchor: "middle" })).join(""),
+	);
+}
+
 /** A message with a calendar over it: no tasks, or the chosen one is gone. */
 function renderTaskNote(lines: string[], sub: string[]): string {
 	return svg(
@@ -1995,8 +2099,9 @@ export function renderScheduledKey(input: ScheduledKeyInput): string {
 	}
 	const task = pick.task;
 	const face = faceOf(task);
-	const markup = input.style === "glance" ? renderTaskGlance(task, face, animation, now) : renderTaskDetailed(task, face, animation, now);
-	return overlay(markup, scheduledCue(input.cue));
+	const glance = input.style === "glance";
+	const markup = !glance ? renderTaskDetailed(task, face, animation, now) : input.cue?.kind === "run" ? renderTaskGlanceHold(task) : renderTaskGlance(task, face, animation, now);
+	return overlay(markup, scheduledCue(input.cue, glance));
 }
 
 // ---------- Dictate key ----------

@@ -3,10 +3,10 @@
  *
  * Usage limits aren't on the MCP endpoint; T3's UI gets them from the
  * `server.getConfig` RPC on the `/ws` socket (Effect RPC, JSON frames).
- * Each refresh: POST /api/auth/websocket-ticket with a read-only bearer
- * token, open /ws?orchestrationProtocol=2&wsTicket=…, send one request,
- * take the Exit frame, close. T3 itself only re-probes usage every few
- * minutes, so this polls every 5 minutes, and backs off further while T3's
+ * Each refresh is a request on the plugin's shared read-only socket (see
+ * `rpc-session.ts`), opened with a one-time ticket from
+ * POST /api/auth/websocket-ticket when it isn't open already. T3 itself only
+ * re-probes usage every few minutes, so this polls every 5 minutes, and backs off further while T3's
  * `checkedAt` doesn't move. Pressing a Usage key refreshes at once.
  *
  * Hub accounts (CLIProxyAPI) are not in `server.getConfig`; T3 sends them only
@@ -14,13 +14,19 @@
  * with `usageLimitSources: true`. Each refresh therefore opens that stream
  * instead, takes the snapshot (the same providers `getConfig` returns) and
  * the first sources event (the server emits the current set right after the
- * snapshot), and closes. No socket stays open between refreshes. If the
- * stream fails, the refresh falls back to `server.getConfig`.
+ * snapshot), and ends that stream. Nothing of it stays open between
+ * refreshes. If the stream fails, the refresh falls back to `server.getConfig`.
+ *
+ * Nothing old is shown as current: hub accounts a refresh couldn't read (no
+ * sources event, the `getConfig` fallback, or their hub reported an error) are
+ * kept but marked `stale`, and when the thread monitor loses T3 (`setOnline`)
+ * the whole snapshot goes stale at once instead of at the next refresh.
  */
 import { EventEmitter } from "node:events";
 
 import { hubKey, type HubAccount, type HubStatus, type ResetCredits, type UsageProvider, type UsageUnavailable, type UsageWindow } from "../usage.ts";
-import { closeQuietly, handleFrame, request, type RpcAccess } from "./rpc.ts";
+import { closeQuietly, handleFrame, request } from "./rpc.ts";
+import { couldNotConnect, type RpcSession, type RpcStream } from "./rpc-session.ts";
 
 export const REFRESH_MS = 5 * 60_000;
 /** Longest wait while T3 keeps reporting the same `checkedAt`. */
@@ -59,7 +65,7 @@ export interface UsageRead {
 }
 
 export class UsageMonitor extends EventEmitter<{ change: [UsageSnapshot]; log: [string] }> {
-	readonly #rpc: RpcAccess;
+	readonly #rpc: RpcSession;
 	#timer: NodeJS.Timeout | undefined;
 	#running = false;
 	#busy = false;
@@ -70,10 +76,14 @@ export class UsageMonitor extends EventEmitter<{ change: [UsageSnapshot]; log: [
 	readonly #hubGraceMs: number;
 	/** Last hub accounts T3 reported, kept when a refresh can't tell. */
 	#hub: { accounts: UsageProvider[]; hubs: HubStatus[] } = { accounts: [], hubs: [] };
+	/** What the thread monitor last said about T3; starts true so the first poll's "ok" doesn't refresh twice. */
+	#online = true;
+	/** A refresh asked for while one was running: run again when it ends, so the answer is from after the ask. */
+	#again = false;
 
 	snapshot: UsageSnapshot = { ok: false, detail: "Loading…", providers: [], fetchedAt: 0 };
 
-	constructor(rpc: RpcAccess, opts: { hubGraceMs?: number } = {}) {
+	constructor(rpc: RpcSession, opts: { hubGraceMs?: number } = {}) {
 		super();
 		this.#rpc = rpc;
 		this.#hubGraceMs = opts.hubGraceMs ?? HUB_GRACE_MS;
@@ -96,12 +106,31 @@ export class UsageMonitor extends EventEmitter<{ change: [UsageSnapshot]; log: [
 		clearTimeout(this.#timer);
 	}
 
-	/** Refresh now (a Usage key press, or a Usage key appeared). */
+	/** Refresh now (a Usage key press, a Usage key appeared, or T3 is back). */
 	refresh(): void {
 		if (!this.#running) return;
+		if (this.#busy) {
+			this.#again = true;
+			return;
+		}
 		clearTimeout(this.#timer);
 		this.#delay = REFRESH_MS;
 		void this.#tick();
+	}
+
+	/**
+	 * Whether the thread monitor reaches T3 (its connection is "ok"). Losing it
+	 * marks what this has stale now, not after the next refresh (up to 20
+	 * minutes away); getting it back refreshes at once.
+	 */
+	setOnline(online: boolean): void {
+		if (online === this.#online) return;
+		this.#online = online;
+		if (online) return this.refresh();
+		const loading = this.snapshot.fetchedAt === 0 && this.snapshot.detail === "Loading…";
+		if (!this.snapshot.ok && !loading) return;
+		this.snapshot = { ...this.snapshot, ok: false, detail: "T3 offline" };
+		this.emit("change", this.snapshot);
 	}
 
 	async #tick(): Promise<void> {
@@ -111,11 +140,14 @@ export class UsageMonitor extends EventEmitter<{ change: [UsageSnapshot]; log: [
 		try {
 			const read = await this.#fetch();
 			if (read.hub) this.#hub = read.hub;
-			const providers = [...read.providers, ...this.#hub.accounts];
+			const accounts = hubAccounts(this.#hub, read.hub !== undefined);
+			const providers = [...read.providers, ...accounts];
 			this.snapshot = { ok: true, providers, hubs: this.#hub.hubs, fetchedAt: Date.now() };
 			const checked = checkedKey(providers);
 			delay = this.#delay = nextRefreshDelay(this.#delay, this.#checked, checked);
 			this.#checked = checked;
+			// Hub accounts this refresh couldn't read are on screen as stale: try again soon, not in up to 20 minutes.
+			if (!read.hub && accounts.length > 0) delay = RETRY_MS;
 		} catch (error) {
 			delay = RETRY_MS;
 			this.snapshot = { ...this.snapshot, ok: false, detail: (error as Error).message };
@@ -123,76 +155,78 @@ export class UsageMonitor extends EventEmitter<{ change: [UsageSnapshot]; log: [
 		} finally {
 			this.#busy = false;
 			this.emit("change", this.snapshot);
+			if (this.#again) {
+				this.#again = false;
+				this.#delay = REFRESH_MS;
+				delay = 0;
+			}
 			if (this.#running && this.#wanted) this.#timer = setTimeout(() => void this.#tick(), delay);
 		}
 	}
 
 	async #fetch(): Promise<UsageRead> {
-		// Failing to open (T3 down, token refused) is the same for both calls, so it isn't retried.
-		const ws = await this.#rpc.open();
 		try {
-			return await readConfigStream(ws, this.#hubGraceMs);
+			return await readConfigStream(this.#rpc, this.#hubGraceMs);
 		} catch (error) {
+			// Failing to connect (T3 down, token refused) is the same for both calls, so it isn't retried.
+			if (couldNotConnect(error)) throw error;
 			this.emit("log", `usage stream failed, using server.getConfig: ${(error as Error).message}`);
 		}
-		const plain = await this.#rpc.open();
-		return { providers: parseProviders(await rpcOnce(plain, "server.getConfig", {})) };
+		return { providers: parseProviders(await this.#rpc.call("server.getConfig", {}, { timeoutMs: RPC_TIMEOUT_MS })) };
 	}
 }
 
 /**
- * Opens `subscribeServerConfig` with `usageLimitSources: true`, collects the
- * snapshot and the first sources event, and closes. The snapshot is required;
- * the sources event is waited for `graceMs` and may be missing. Chunks are
- * acked by `handleFrame`, as the server's window requires.
+ * The hub accounts to show: all of them marked stale when this refresh didn't
+ * read the hubs (`fresh` false), else those of a hub that reported an error.
  */
-export function readConfigStream(ws: WebSocket, graceMs = HUB_GRACE_MS): Promise<UsageRead> {
+export function hubAccounts(hub: { accounts: readonly UsageProvider[]; hubs: readonly HubStatus[] }, fresh: boolean): UsageProvider[] {
+	const failed = new Set(hub.hubs.filter((h) => h.error).map((h) => h.id));
+	return hub.accounts.map((a) => (!fresh || (a.hub && failed.has(a.hub.sourceId)) ? { ...a, stale: true as const } : a));
+}
+
+/**
+ * Asks for `subscribeServerConfig` with `usageLimitSources: true`, collects
+ * the snapshot and the first sources event, and ends the stream. The snapshot
+ * is required; the sources event is waited for `graceMs` and may be missing.
+ * Chunks are acked by the session, as the server's window requires.
+ */
+export function readConfigStream(rpc: Pick<RpcSession, "stream">, graceMs = HUB_GRACE_MS): Promise<UsageRead> {
 	return new Promise((resolve, reject) => {
 		let config: unknown;
 		let sources: unknown;
 		let grace: NodeJS.Timeout | undefined;
 		let done = false;
+		let stream: RpcStream | undefined;
 		const timer = setTimeout(() => finish(new Error("subscribeServerConfig timed out")), STREAM_TIMEOUT_MS);
 		function finish(error: Error | null): void {
 			if (done) return;
 			done = true;
 			clearTimeout(timer);
 			clearTimeout(grace);
-			closeQuietly(ws);
+			stream?.cancel();
 			if (error && config === undefined) return reject(error);
 			// With the snapshot but no sources: T3 didn't say, so the caller keeps what it had.
 			const hub = Array.isArray(sources) ? parseHubs(sources) : undefined;
 			resolve({ providers: parseProviders(config), hub });
 		}
-		ws.onopen = () => {
-			try {
-				ws.send(request("1", "subscribeServerConfig", { usageLimitSources: true }));
-			} catch (error) {
-				finish(error as Error);
-			}
-		};
-		ws.onmessage = (event) => {
-			try {
-				const frame = handleFrame(ws, event.data);
-				if (frame?.requestId !== "1") return;
-				if (frame._tag === "Chunk") {
-					for (const item of Array.isArray(frame.values) ? frame.values : []) {
-						const e = item as { type?: unknown; config?: unknown; payload?: { sources?: unknown } } | null;
-						if (e?.type === "snapshot" && config === undefined && e.config && typeof e.config === "object") {
-							config = e.config;
-							grace = setTimeout(() => finish(null), graceMs);
-						} else if (e?.type === "usageLimitSourcesUpdated" && sources === undefined) sources = e.payload?.sources;
-					}
-					if (config !== undefined && Array.isArray(sources)) finish(null);
-				} else if (frame._tag === "Exit") {
-					finish(new Error(`subscribeServerConfig ended: ${JSON.stringify(frame.exit?.cause ?? frame.exit ?? null).slice(0, 200)}`));
+		stream = rpc.stream("subscribeServerConfig", { usageLimitSources: true }, {
+			onChunk: (values) => {
+				for (const item of values) {
+					const e = item as { type?: unknown; config?: unknown; payload?: { sources?: unknown } } | null;
+					if (e?.type === "snapshot" && config === undefined && e.config && typeof e.config === "object") {
+						config = e.config;
+						grace = setTimeout(() => finish(null), graceMs);
+					} else if (e?.type === "usageLimitSourcesUpdated" && sources === undefined) sources = e.payload?.sources;
 				}
-			} catch (error) {
-				finish(error as Error);
-			}
-		};
-		ws.onerror = () => finish(new Error("subscribeServerConfig: WebSocket error"));
-		ws.onclose = (event) => finish(new Error(`subscribeServerConfig: socket closed (${event.code})`));
+				if (config !== undefined && Array.isArray(sources)) finish(null);
+			},
+			onEnd: (end) => {
+				if (end.kind === "exit") finish(new Error(`subscribeServerConfig ended: ${JSON.stringify(end.exit?.cause ?? end.exit ?? null).slice(0, 200)}`));
+				else if (end.kind === "closed") finish(new Error(`subscribeServerConfig: ${end.error.message}`));
+				else finish(end.error);
+			},
+		});
 	});
 }
 

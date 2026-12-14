@@ -19,6 +19,7 @@ import {
 } from "../src/scheduled.ts";
 import { TokenStore } from "../src/t3/auth.ts";
 import type { RpcAccess } from "../src/t3/rpc.ts";
+import { RpcSession } from "../src/t3/rpc-session.ts";
 import { ScheduledMonitor, runScheduledTaskNow } from "../src/t3/scheduled-monitor.ts";
 import { formatDuration } from "../src/usage.ts";
 
@@ -315,7 +316,30 @@ test("hold cue: progress and 'Hold to run now', or where to enable actions", () 
 	assert.ok(run.includes(">Hold to run now<") && run.includes('id="hold-progress"'));
 	const off = view(task(), { cue: { kind: "enable" } });
 	assert.ok(off.includes(">Enable in settings<") && !off.includes("hold-progress"));
-	assert.ok(view(task(), { style: "glance", cue: { kind: "run", progress: 0.2 } }).includes(">Hold to run now<"));
+});
+
+test("held in Glance, the countdown gives way to the task's title, so identical schedules still say which task runs", () => {
+	const audit = task({ id: "audit", title: "Nightly dependency audit" });
+	const retry = task({ id: "retry", title: "Add retry to checkout flow" });
+	const cue = { kind: "run", progress: 0.3 } as const;
+	// Without the hold the two keys are the same picture: only the countdown shows.
+	assert.equal(view(audit, { style: "glance" }), view({ ...retry, title: audit.title }, { style: "glance" }));
+	const a = view(audit, { style: "glance", cue });
+	const b = view(retry, { style: "glance", cue });
+	assert.notEqual(a, b);
+	assert.ok(a.includes(">Nightly<") && a.includes(">dependency<") && a.includes(">audit<"), "wrapped on word boundaries");
+	assert.ok(b.includes(">Hold to run<") && b.includes('id="hold-progress"') && !b.includes("NEXT RUN") && !b.includes(">2h 15m<"));
+	assert.deepEqual(checkSvg(a), []);
+	// A long title keeps to three lines, the last cut with an ellipsis.
+	const long = view(task({ title: "Weekly dependency audit for every package in the whole monorepo, including vendored forks" }), { style: "glance", cue });
+	assert.equal(long.match(/font-weight="700"/g)?.length, 3);
+	assert.ok(long.includes("…"));
+	assert.deepEqual(checkSvg(long), []);
+	// Actions off: nothing will run, so the key keeps its countdown under the settings hint.
+	const off = view(audit, { style: "glance", cue: { kind: "enable" } });
+	assert.ok(off.includes(">Enable in settings<") && off.includes(">2h 15m<"));
+	// Detailed already shows the title under the cue.
+	assert.ok(view(audit, { cue }).includes(">Nightly"));
 });
 
 test("hostile text is escaped and cleaned", () => {
@@ -392,7 +416,7 @@ afterEach(() => mock.timers.reset());
 
 test("monitor: connects only while wanted, subscribes with an empty payload, acks nothing it shouldn't", async () => {
 	const access = new FakeAccess();
-	const monitor = new ScheduledMonitor(access as unknown as RpcAccess);
+	const monitor = new ScheduledMonitor(new RpcSession(access as unknown as RpcAccess, { idleMs: 0 }));
 	monitor.start();
 	await tick();
 	assert.equal(access.opened.length, 0, "no key, no socket");
@@ -410,7 +434,7 @@ test("monitor: connects only while wanted, subscribes with an empty payload, ack
 
 test("monitor: the first item answers at once; an empty list is live; each later item replaces the list", async () => {
 	const access = new FakeAccess();
-	const monitor = new ScheduledMonitor(access as unknown as RpcAccess);
+	const monitor = new ScheduledMonitor(new RpcSession(access as unknown as RpcAccess, { idleMs: 0 }));
 	const changes: string[] = [];
 	monitor.on("change", (s) => changes.push(`${s.state}:${s.tasks.length}`));
 	monitor.setWanted(true);
@@ -430,7 +454,7 @@ test("monitor: the first item answers at once; an empty list is live; each later
 
 test("monitor: junk is logged and skipped, never wipes a good list", async () => {
 	const access = new FakeAccess();
-	const monitor = new ScheduledMonitor(access as unknown as RpcAccess);
+	const monitor = new ScheduledMonitor(new RpcSession(access as unknown as RpcAccess, { idleMs: 0 }));
 	const logs: string[] = [];
 	monitor.on("log", (l) => logs.push(l));
 	monitor.setWanted(true);
@@ -452,7 +476,7 @@ test("monitor: junk is logged and skipped, never wipes a good list", async () =>
 test("monitor: when the socket drops nothing it reported stays; it retries with backoff and starts from the new list", async () => {
 	mock.timers.enable({ apis: ["setTimeout"] });
 	const access = new FakeAccess();
-	const monitor = new ScheduledMonitor(access as unknown as RpcAccess);
+	const monitor = new ScheduledMonitor(new RpcSession(access as unknown as RpcAccess, { idleMs: 0 }));
 	monitor.setWanted(true);
 	monitor.start();
 	await tick();
@@ -487,7 +511,7 @@ test("monitor: a failed connect is logged, shows 'down', and kick() retries now"
 	mock.timers.enable({ apis: ["setTimeout"] });
 	const access = new FakeAccess();
 	access.fail = new Error("T3 Code is not running");
-	const monitor = new ScheduledMonitor(access as unknown as RpcAccess);
+	const monitor = new ScheduledMonitor(new RpcSession(access as unknown as RpcAccess, { idleMs: 0 }));
 	const logs: string[] = [];
 	monitor.on("log", (l) => logs.push(l));
 	monitor.setWanted(true);
@@ -506,7 +530,7 @@ test("monitor: a failed connect is logged, shows 'down', and kick() retries now"
 test("monitor: an Exit frame (an old T3 without the method, or a refusal) closes the socket and goes down", async () => {
 	mock.timers.enable({ apis: ["setTimeout"] });
 	const access = new FakeAccess();
-	const monitor = new ScheduledMonitor(access as unknown as RpcAccess);
+	const monitor = new ScheduledMonitor(new RpcSession(access as unknown as RpcAccess, { idleMs: 0 }));
 	const logs: string[] = [];
 	monitor.on("log", (l) => logs.push(l));
 	monitor.setWanted(true);
@@ -525,7 +549,7 @@ test("monitor: an Exit frame (an old T3 without the method, or a refusal) closes
 test("monitor: no list within 20 s and the socket is given up on", async () => {
 	mock.timers.enable({ apis: ["setTimeout"] });
 	const access = new FakeAccess();
-	const monitor = new ScheduledMonitor(access as unknown as RpcAccess);
+	const monitor = new ScheduledMonitor(new RpcSession(access as unknown as RpcAccess, { idleMs: 0 }));
 	monitor.setWanted(true);
 	monitor.start();
 	await tick();
@@ -539,7 +563,7 @@ test("monitor: no list within 20 s and the socket is given up on", async () => {
 
 test("monitor: restart() reconnects at once and drops the old socket's late frames", async () => {
 	const access = new FakeAccess();
-	const monitor = new ScheduledMonitor(access as unknown as RpcAccess);
+	const monitor = new ScheduledMonitor(new RpcSession(access as unknown as RpcAccess, { idleMs: 0 }));
 	monitor.setWanted(true);
 	monitor.start();
 	await tick();
@@ -556,7 +580,7 @@ test("monitor: restart() reconnects at once and drops the old socket's late fram
 
 test("monitor: restart() forgets the old list at once, so nothing from the old connection shows while the new one answers", async () => {
 	const access = new FakeAccess();
-	const monitor = new ScheduledMonitor(access as unknown as RpcAccess);
+	const monitor = new ScheduledMonitor(new RpcSession(access as unknown as RpcAccess, { idleMs: 0 }));
 	const seen: string[] = [];
 	monitor.on("change", (s) => seen.push(`${s.state}:${s.tasks.length}`));
 	monitor.setWanted(true);

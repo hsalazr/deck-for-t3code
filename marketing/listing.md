@@ -14,29 +14,29 @@ See which T3 Code agents are working, stuck or done, right on your Stream Deck k
 
 ## Long description (English, under 1500 characters)
 
-Deck for T3 Code puts every T3 Code thread on a Stream Deck key, so you can see what your agents are doing without switching windows.
+Deck for T3 Code puts every T3 Code thread on a Stream Deck key, so you see what your agents are doing without switching windows.
 
 macOS only. T3 Code must be installed and running on the same Mac.
 
-• Colour, a glyph and motion tell you the state: amber blink when an agent needs you (approvals and questions too), red blink when a run failed, solid green when it's done, a blue spinner while it works, a white one while it waits on a subagent, command or PR's CI.
-• Subagents fold into their main thread, with a badge and a flash if one is waiting.
-• Overview key: counts of threads that need you, are working, or are done. Tap for a full page of threads.
-• Hold a thread key, then let go, for quick messages, Compact, Snooze, Settle and Stop. Compact, Settle, Stop and messages need a hold. Pages for Stream Deck XL, Stream Deck, Neo and Mini.
-• Usage keys: any usage limit T3 Code reports, for every provider and hub account, as a bar or a ring with an even-pace tick and a count of banked reset tickets where T3 Code reports them.
-• Machine keys: this Mac's CPU (performance and efficiency cores apart), memory pressure and free disk space, detailed or as one big glanceable number.
-• Updates key: see when T3 Code or a provider CLI has an update waiting.
-• Scheduled key: when one of T3 Code's scheduled tasks runs next, how its last run went, and hold to run it now.
-• Dictate key (opt-in): start T3 Code's voice input from the deck, tap or hold.
-• Context bar on every thread key.
-• Pull request and goal marks on thread keys, and hold Open to open the pull request in your browser.
+• Colour and motion show the state: amber blink when an agent needs you, red blink for a failed run, green when done, a blue spinner while it works, a white one while it waits on a subagent or CI.
+• Subagents fold into their main thread.
+• Overview key: threads that need you, are working or are done. Tap for a page of threads.
+• Hold a thread key for quick messages, Compact, Snooze, Settle and Stop. Full pages for XL, Stream Deck, Neo and Mini.
+• Usage keys: any limit T3 Code reports, for every provider, as a bar or ring with an even-pace tick.
+• Machine keys: this Mac's CPU, memory pressure and free disk.
+• Updates key: updates waiting for T3 Code or a provider CLI.
+• Scheduled key: a scheduled task's next run and last result. Hold to run it now.
+• Dictate key (opt-in): start T3 Code's voice input from the deck.
+• Pull request, goal and context marks on thread keys.
+• Two looks: Detailed or Glance.
 
-Private by design: the plugin talks only to the T3 Code app on your Mac. No account, no cloud, no telemetry. Two read-only tokens come from your local T3 CLI. An optional 24-hour actions token exists only while you enable thread actions. Sign out any time.
+Private by design: the plugin talks only to the T3 Code app on your Mac. No account, no cloud, no telemetry. It uses read-only tokens from your local T3 CLI, and a 24-hour actions token only while you enable thread actions.
 
 Free and open source (GPL-3.0-or-later).
 
 Not affiliated with or endorsed by T3 Tools Inc. T3 Code is a trademark of its respective owner.
 
-<!-- 1372 characters -->
+<!-- 1476 characters (1496 if the form counts a line break as two); Elgato's limit is 1,500 and the first 250 weigh most in search -->
 
 ## Tags / keywords
 
@@ -54,19 +54,23 @@ Development (or Productivity, whichever the form offers)
 - Bundled T3 Threads and Thread Actions pages for Stream Deck XL, Stream Deck (15 keys, including MK.2), Stream Deck Neo and Stream Deck Mini. Not Stream Deck +: it gets the Thread, Overview, Usage, Machine, Updates and Scheduled keys only (Overview jumps to the most urgent thread).
 - Thread, Overview, Usage, Machine, Updates and Scheduled keys work on any key-based Stream Deck.
 
-## Release notes: 1.0.0
+## Release notes: 1.4.0
 
-First public release.
+The first version on Marketplace. Paste this into the version's release notes; the full history is in `CHANGELOG.md`.
+
+First release on Marketplace.
 
 - Thread keys with live state: needs you, failed, done, working, waiting on CI or background work, paused by a usage limit, idle
-- Subagents folded into their main thread
+- Subagents folded into their main thread; threads on linked machines too
 - Overview key and a full-deck T3 Threads page (XL, Stream Deck, Neo, Mini)
 - Thread Actions page: quick messages, Compact, Snooze, Settle, Stop (hold to confirm)
-- Usage keys as a bar or a ring, with a pace marker
+- Pull request and goal marks, and a context-window bar, on thread keys
+- Usage keys as a bar or a ring, with a pace marker and a short provider code
 - Machine keys: CPU per core type, memory pressure and disk space for this Mac
 - Updates key for T3 Code and provider CLIs
 - Scheduled key: next run, last result, hold to run now
-- Context-window bar on each key
+- Dictate key (opt-in): start T3 Code's voice input from the deck
+- Detailed and Glance looks; states marked by shape as well as colour
 - Two read-only tokens (30 days); opt-in 24-hour actions token, revoked when you turn actions off
 
 ## Support and links
@@ -96,12 +100,20 @@ No data leaves your Mac. Deck for T3 Code talks only to the T3 Code app running 
 | Gallery video (1920×1080 MP4) | `gallery-video.mp4` |
 | Plugin icon | `icon/plugin-256.png`, `icon/plugin-512.png` |
 | Category icon (white, 28/56) | `icon/category.png`, `icon/category@2x.png` |
-| Action list icons (white, 20/40) | `icon/thread*.png`, `icon/overview*.png`, `icon/usage*.png`, `icon/machine*.png`, `icon/updates*.png`, `icon/back*.png` |
+| Action list icons (white, 20/40) | `icon/thread*.png`, `icon/overview*.png`, `icon/usage*.png`, `icon/machine*.png`, `icon/updates*.png`, `icon/scheduled*.png`, `icon/dictate*.png`, `icon/back*.png` |
 
 All images are generated from the plugin's own renderers with invented data by `render-assets.ts` (the video by `demo/render-demo.ts`). They contain no T3 artwork. Re-run the scripts after UI changes land.
 
 Wherever a picture shows a Stream Deck (the thumbnail, gallery 2 and the video), the device is Elgato's own Stream Deck XL preview from their official [Stream Deck Templates](https://www.figma.com/community/file/1315040482142393672/stream-deck-templates) Figma file, with the plugin's keys under the template's own glass (`device-template.ts`, overlays in `elgato-template/`). The site uses the same previews: the hero still and video, and the device carousel for the XL, the 15-key Stream Deck (MK.2), the Neo and the Mini (`render-devices.ts`). Elgato's review asks for official resources whenever the listing depicts their hardware, and its [guidelines](https://docs.elgato.com/guidelines/products#gallery) name this file and the [Elgato Media Room](https://www.elgato.com/s/media-room) as the sources; don't go back to a drawn mock-up. The template is CC BY 4.0: the site footer credits it, and the Marketplace pictures are submitted to Elgato itself.
 
-## Review demo video
+## Resubmitting after the first review
 
-The plugin needs T3 Code, so Elgato's review wants a short video showing it working before it approves the listing ([review process](https://docs.elgato.com/maker-console/review-process)). Email it to maker@elgato.com, then resubmit the rejected version as a revision in Maker Console (Versions tab → the rejected version). It is a real screen-and-device recording, not the rendered gallery video.
+Elgato reviewed 1.0.0 on 2026-11-09 and asked for two things: official pictures of its hardware in the product media (done, see Images), and a short demo video by email, because the plugin needs T3 Code and their reviewers can't run it ([review process](https://docs.elgato.com/maker-console/review-process)). Nothing was resubmitted then, so the version to send is the current release, not 1.0.0.
+
+1. **Record the demo video.** A real recording of the plugin on a Stream Deck beside T3 Code, one to two minutes, a phone is fine. The rendered gallery video does not count. Show: a thread key going from the blue spinner to green; a thread that asks for approval blinking amber, and a tap opening it in T3 Code; the Overview key opening the T3 Threads page and Back returning; a hold on a thread key sending a quick message that arrives in T3 Code; the Usage, Machine, Updates and Scheduled keys. Use throwaway threads: the titles on the keys are in the picture.
+2. **Email it to maker@elgato.com** as a reply to their "requires changes" message. Gmail attaches up to 25 MB; a longer recording goes as a link.
+3. **Update the product page in Maker Console:** paste the description and release notes from this file, and replace the thumbnail, the four gallery pictures and the gallery video with the files under Images (the ones uploaded for 1.0.0 are out of date).
+4. **Submit the plugin file:** the `.streamDeckPlugin` from the latest [GitHub release](https://github.com/hsalazr/deck-for-t3code/releases/latest), which the release workflow validated and packed with Elgato's CLI. Products → Deck for T3 Code → Versions → the rejected version opens a dialog that takes a revised file. Elgato's docs don't say whether a revision may carry a higher version number: if the dialog refuses the file, use **Create version** on the same tab instead. Either way it is reviewed again.
+5. **Wait 4 to 10 working days.** Once approved, the product can take up to 3 hours to appear.
+
+When it is listed, put its address where `MARKETPLACE_URL` is marked in `docs/index.html` and in the README's install section. Later releases go through Versions → Create version, and each is reviewed.

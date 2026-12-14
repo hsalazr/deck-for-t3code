@@ -14,13 +14,13 @@ See which T3 Code agents are working, stuck or done, right on your Stream Deck k
 
 ## Long description (English, under 1500 characters)
 
-Deck for T3 Code puts every T3 Code thread on a Stream Deck key, so you can see what your agents are doing without switching windows.
+Deck for T3 Code puts every T3 Code thread on a Stream Deck key, so you see what your agents are doing without switching windows.
 
 macOS only. T3 Code must be installed and running on the same Mac.
 
 • Colour and motion show the state: amber blink when an agent needs you, red blink for a failed run, green when done, a blue spinner while it works, a white one while it waits on a subagent or CI.
 • Subagents fold into their main thread.
-• Overview key: threads that need you, are working or are done. Tap for a full page of threads.
+• Overview key: threads that need you, are working or are done. Tap for a page of threads.
 • Hold a thread key for quick messages, Compact, Snooze, Settle and Stop. Full pages for XL, Stream Deck, Neo and Mini.
 • Usage keys: any limit T3 Code reports, for every provider, as a bar or ring with an even-pace tick.
 • Machine keys: this Mac's CPU, memory pressure and free disk.
@@ -36,7 +36,7 @@ Free and open source (GPL-3.0-or-later).
 
 Not affiliated with or endorsed by T3 Tools Inc. T3 Code is a trademark of its respective owner.
 
-<!-- 1485 characters; Elgato's limit is 1,500 and the first 250 weigh most in search -->
+<!-- 1476 characters (1496 if the form counts a line break as two); Elgato's limit is 1,500 and the first 250 weigh most in search -->
 
 ## Tags / keywords
 

@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- **Tapping a thread opens it again.** T3 Code now lists each thread's link as a Markdown link (`[Title](t3-thread://v2/<env>/<thread>)`), which the plugin couldn't read, so thread keys, the Overview key's jump to the most urgent thread, the Scheduled key, Open on the actions page and the Dictate key's urgent-thread option only brought T3 Code forward. The link's target is now read out of the Markdown, and the older forms still work.
+
 ## [1.4.0] - 2026-12-13
 
 Keys that say when they are out of date: Usage keys say `STALE` the moment T3 Code is gone, and threads on a linked machine that stops answering stand still and say `Link lost`. States no longer rest on colour alone, the key settings are reorganised, and the plugin does less: one shared connection to T3 Code, nothing polled while no key shows threads, and a bundle about a fifth smaller.

@@ -320,14 +320,18 @@ const decodeSegment = (text: string): string => {
 /**
  * `t3code://threads/<environment>/<thread>` from a thread link. Accepts the
  * server's http form (`http://host/<env>/<thread>`), the same with a
- * `/threads/` prefix (`http://host/threads/<env>/<thread>`), and the 
- *  agent-facing `<t3-thread://v2/<env>/<thread>>` form. After a leading
- * `threads` segment is dropped, the environment is the segment before the 
- *  thread id, or the first segment when the link doesn't end in the thread id.
+ * `/threads/` prefix (`http://host/threads/<env>/<thread>`), and the
+ * agent-facing `<t3-thread://v2/<env>/<thread>>` form, each bare or as the
+ * target of a Markdown link (`[Title](t3-thread://v2/<env>/<thread>)`, how
+ * `t3_thread_list` gives it now). After a leading `threads` segment is
+ * dropped, the environment is the segment before the thread id, or the first
+ * segment when the link doesn't end in the thread id.
  */
 export function deepLinkFor(link: string, threadId: string): string | null {
 	try {
-		const url = new URL(link.trim().replace(/^<|>$/g, ""));
+		// A Markdown link: the target in the last (...), whatever brackets the title holds.
+		const target = /\]\(\s*<?([^()\s<>]+)>?\s*\)$/.exec(link.trim())?.[1] ?? link;
+		const url = new URL(target.trim().replace(/^<|>$/g, ""));
 		let parts = url.pathname.split("/").filter(Boolean).map(decodeSegment);
 		if (parts[0] === "threads") parts = parts.slice(1);
 		const endsInThread = parts.at(-1) === threadId;

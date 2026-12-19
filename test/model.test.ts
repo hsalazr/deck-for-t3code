@@ -169,6 +169,9 @@ test("a subagent whose parent isn't loaded becomes its own card", () => {
 
 test("deep links accept the agent-facing t3-thread form", () => {
 	assert.equal(deepLinkFor("<t3-thread://v2/envA/thr-1>", "thr-1"), "t3code://threads/envA/thr-1");
+	// T3 Code lists the link as Markdown; the title may hold brackets and parentheses.
+	assert.equal(deepLinkFor("[Fix (the) [deck]](t3-thread://v2/envA/thr-1)", "thr-1"), "t3code://threads/envA/thr-1");
+	assert.equal(deepLinkFor("[Fix](http://h/threads/envA/thr-1)", "thr-1"), "t3code://threads/envA/thr-1");
 });
 
 test("overflow keeps threads already on keys when urgency ties", () => {

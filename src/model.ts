@@ -329,9 +329,11 @@ const decodeSegment = (text: string): string => {
  */
 export function deepLinkFor(link: string, threadId: string): string | null {
 	try {
-		// A Markdown link: the target in the last (...), whatever brackets the title holds.
-		const target = /\]\(\s*<?([^()\s<>]+)>?\s*\)$/.exec(link.trim())?.[1] ?? link;
-		const url = new URL(target.trim().replace(/^<|>$/g, ""));
+		const text = link.trim();
+		// A Markdown link: the target after the title's last `](`, so brackets in the title don't matter; `<…>` or bare.
+		const md = /^\[[\s\S]*\]\(\s*(?:<([^<>]+)>|(\S+?))\s*\)$/.exec(text);
+		const target = md ? (md[1] ?? md[2] ?? "") : text.replace(/^<([^<>]*)>$/, "$1");
+		const url = new URL(target);
 		let parts = url.pathname.split("/").filter(Boolean).map(decodeSegment);
 		if (parts[0] === "threads") parts = parts.slice(1);
 		const endsInThread = parts.at(-1) === threadId;

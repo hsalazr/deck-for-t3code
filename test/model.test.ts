@@ -169,6 +169,15 @@ test("a subagent whose parent isn't loaded becomes its own card", () => {
 
 test("deep links accept the agent-facing t3-thread form", () => {
 	assert.equal(deepLinkFor("<t3-thread://v2/envA/thr-1>", "thr-1"), "t3code://threads/envA/thr-1");
+	// T3 Code lists the link as Markdown; the title may hold brackets and parentheses.
+	assert.equal(deepLinkFor("[Fix (the) [deck]](t3-thread://v2/envA/thr-1)", "thr-1"), "t3code://threads/envA/thr-1");
+	assert.equal(deepLinkFor("[Fix](http://h/threads/envA/thr-1)", "thr-1"), "t3code://threads/envA/thr-1");
+	assert.equal(deepLinkFor("[a](b)\n[c](t3-thread://v2/envA/thr(1))", "thr(1)"), "t3code://threads/envA/thr(1)", "a title with `](` and a newline, parentheses in the target");
+	assert.equal(deepLinkFor("[Fix](<t3-thread://v2/envA/thr(1)>)", "thr(1)"), "t3code://threads/envA/thr(1)");
+	// A subagent's id holds `:` and `%3A`, as T3 Code lists it.
+	assert.equal(deepLinkFor("[Review](t3-thread://v2/envA/thread:task:cmd%3Aa%3Ab)", "thread:task:cmd%3Aa%3Ab"), "t3code://threads/envA/thread%3Atask%3Acmd%253Aa%253Ab");
+	// A bare link isn't Markdown, even when it ends in `](…)`.
+	assert.equal(deepLinkFor("http://h/env-1/id](http://h/other/x)", "id](http://h/other/x)"), "t3code://threads/env-1/id%5D(http%3A%2F%2Fh%2Fother%2Fx)");
 });
 
 test("overflow keeps threads already on keys when urgency ties", () => {

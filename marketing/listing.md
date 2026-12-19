@@ -54,7 +54,7 @@ Development (or Productivity, whichever the form offers)
 - Bundled T3 Threads and Thread Actions pages for Stream Deck XL, Stream Deck (15 keys, including MK.2), Stream Deck Neo and Stream Deck Mini. Not Stream Deck +: it gets the Thread, Overview, Usage, Machine, Updates and Scheduled keys only (Overview jumps to the most urgent thread).
 - Thread, Overview, Usage, Machine, Updates and Scheduled keys work on any key-based Stream Deck.
 
-## Release notes: 1.4.0
+## Release notes: 1.4.1
 
 The first version on Marketplace. Paste this into the version's release notes; the full history is in `CHANGELOG.md`.
 

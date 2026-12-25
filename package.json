@@ -24,12 +24,12 @@
   "devDependencies": {
     "@elgato/cli": "^1.10.7",
     "@elgato/streamdeck": "^3.0.8",
-    "@rollup/plugin-commonjs": "^29.1.1",
+    "@rollup/plugin-commonjs": "^29.1.2",
     "@rollup/plugin-node-resolve": "^16.1.0",
     "@rollup/plugin-terser": "^1.1.0",
     "@rollup/plugin-typescript": "^12.4.0",
     "@types/node": "^22.20.8",
-    "rollup": "^4.70.2",
+    "rollup": "^5.0.4",
     "tslib": "^2.9.1",
     "typescript": "6.0"
   }
